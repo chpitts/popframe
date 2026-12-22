@@ -53,10 +53,17 @@ const db = getFirestore(adminApp, databaseId);
 
 const DEVICE_ID_RE = /^[a-zA-Z0-9_-]{12,64}$/;
 const USERNAME_ALLOWED_RE = /^[a-zA-Z0-9 _-]{2,24}$/;
-const ALLOWED_MIMES = new Set(['image/gif', 'video/mp4']);
+const ALLOWED_MIMES = new Set(['video/mp4', 'video/webm', 'image/gif']);
 const CHUNK_CHAR_SIZE = 350_000; // ~262 KB decoded per chunk, safely below 1 MiB Firestore doc limit
-const MAX_MEDIA_BYTES = 5 * 1024 * 1024; // 5 MB max published movie
+const MAX_MEDIA_BYTES = 12 * 1024 * 1024; // 12 MB max published video with audio
 const MAX_THUMB_LEN = 140_000;
+
+function normalizeMimeType(raw) {
+  return String(raw || '')
+    .split(';')[0]
+    .trim()
+    .toLowerCase();
+}
 
 function getDeviceId(req) {
   const raw = String(req.header('x-device-id') || '').trim();
@@ -111,6 +118,7 @@ function formatPublicVideo(docSnap, deviceId, myRating = null) {
     frameCount: d.frameCount,
     durationSec: d.durationSec,
     mimeType: d.mimeType,
+    hasAudio: Boolean(d.hasAudio),
     thumbnailDataUrl: d.thumbnailDataUrl,
     mediaUrl: `/api/gallery/${encodeURIComponent(docSnap.id)}/media`,
     ratingCount: d.ratingCount || 0,
@@ -126,7 +134,7 @@ function formatPublicVideo(docSnap, deviceId, myRating = null) {
 
 const app = express();
 app.disable('x-powered-by');
-app.use(express.json({ limit: '9mb' }));
+app.use(express.json({ limit: '20mb' }));
 
 // Security headers & CORS for installed GitHub Pages PWA
 const ALLOWED_CORS_ORIGINS = new Set(['https://chpitts.github.io']);
@@ -142,7 +150,8 @@ app.use('/api', (req, res, next) => {
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Device-Id');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Device-Id, Range');
+    res.setHeader('Access-Control-Expose-Headers', 'Content-Range, Accept-Ranges, Content-Length');
     res.setHeader('Access-Control-Max-Age', '86400');
   }
   if (req.method === 'OPTIONS') {
@@ -334,7 +343,8 @@ app.post('/api/gallery', async (req, res) => {
     const fps = Math.max(1, Math.min(30, Math.round(Number(body.fps) || 8)));
     const frameCount = Math.max(1, Math.min(300, Math.round(Number(body.frameCount) || 1)));
     const durationSec = Math.round((frameCount / fps) * 10) / 10;
-    const mimeType = String(body.mimeType || '').trim().toLowerCase();
+    const mimeType = normalizeMimeType(body.mimeType);
+    const hasAudio = Boolean(body.hasAudio);
 
     if (!ALLOWED_MIMES.has(mimeType)) {
       return res.status(400).json({ error: 'Unsupported movie format.' });
@@ -359,7 +369,7 @@ app.post('/api/gallery', async (req, res) => {
     const decodedBytes = Math.floor((mediaBase64.length * 3) / 4);
     if (decodedBytes <= 0 || decodedBytes > MAX_MEDIA_BYTES) {
       return res.status(413).json({
-        error: 'This movie is a bit too big to publish (max 5 MB). Try fewer frames!',
+        error: 'This movie is a bit too big to publish (max 12 MB). Try fewer frames!',
       });
     }
 
@@ -372,8 +382,9 @@ app.post('/api/gallery', async (req, res) => {
     const videoRef = db.collection('gallery_videos').doc(videoId);
     const now = FieldValue.serverTimestamp();
 
-    const batch = db.batch();
-    batch.set(videoRef, {
+    // Commit video doc + chunks (split batches cleanly if many chunks)
+    const firstBatch = db.batch();
+    firstBatch.set(videoRef, {
       id: videoId,
       title,
       authorName,
@@ -382,6 +393,7 @@ app.post('/api/gallery', async (req, res) => {
       frameCount,
       durationSec,
       mimeType,
+      hasAudio,
       thumbnailDataUrl,
       chunkCount: chunks.length,
       byteSize: decodedBytes,
@@ -390,13 +402,22 @@ app.post('/api/gallery', async (req, res) => {
       averageRating: 0,
       createdAt: now,
     });
-
-    chunks.forEach((data, index) => {
+    const FIRST_BATCH_CHUNKS = 20;
+    chunks.slice(0, FIRST_BATCH_CHUNKS).forEach((data, index) => {
       const chunkRef = videoRef.collection('chunks').doc(String(index).padStart(4, '0'));
-      batch.set(chunkRef, { index, data });
+      firstBatch.set(chunkRef, { index, data });
     });
+    await firstBatch.commit();
 
-    await batch.commit();
+    for (let start = FIRST_BATCH_CHUNKS; start < chunks.length; start += 20) {
+      const nextBatch = db.batch();
+      chunks.slice(start, start + 20).forEach((data, offset) => {
+        const index = start + offset;
+        const chunkRef = videoRef.collection('chunks').doc(String(index).padStart(4, '0'));
+        nextBatch.set(chunkRef, { index, data });
+      });
+      await nextBatch.commit();
+    }
 
     const createdSnap = await videoRef.get();
     return res.status(201).json({
@@ -410,7 +431,7 @@ app.post('/api/gallery', async (req, res) => {
 
 /**
  * GET /api/gallery/:videoId/media
- * Streams the published movie binary (GIF/MP4) reconstructed from Firestore chunks.
+ * Streams the published movie binary (MP4/WebM/GIF) with HTTP 206 Range support for iOS & Android <video>.
  */
 app.get('/api/gallery/:videoId/media', async (req, res) => {
   try {
@@ -429,10 +450,31 @@ app.get('/api/gallery/:videoId/media', async (req, res) => {
     const chunksSnap = await videoRef.collection('chunks').orderBy('index', 'asc').get();
     const base64 = chunksSnap.docs.map((d) => d.data().data).join('');
     const buf = Buffer.from(base64, 'base64');
+    const total = buf.length;
 
-    res.setHeader('Content-Type', mimeType || 'image/gif');
-    res.setHeader('Content-Length', String(buf.length));
+    res.setHeader('Content-Type', mimeType || 'video/mp4');
+    res.setHeader('Accept-Ranges', 'bytes');
     res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+
+    const range = req.headers.range;
+    if (range && range.startsWith('bytes=')) {
+      const [startStr, endStr] = range.replace(/^bytes=/, '').split('-');
+      let start = startStr ? parseInt(startStr, 10) : 0;
+      let end = endStr ? parseInt(endStr, 10) : total - 1;
+      if (Number.isNaN(start) || start < 0) start = 0;
+      if (Number.isNaN(end) || end >= total) end = total - 1;
+      if (start > end || start >= total) {
+        res.setHeader('Content-Range', `bytes */${total}`);
+        return res.status(416).end();
+      }
+      const slice = buf.subarray(start, end + 1);
+      res.status(206);
+      res.setHeader('Content-Range', `bytes ${start}-${end}/${total}`);
+      res.setHeader('Content-Length', String(slice.length));
+      return res.send(slice);
+    }
+
+    res.setHeader('Content-Length', String(total));
     return res.send(buf);
   } catch (err) {
     console.error('GET /api/gallery/:id/media error:', err);

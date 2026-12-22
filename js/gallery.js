@@ -164,6 +164,7 @@ export async function publishToGallery({
   fps,
   frameCount,
   mimeType,
+  hasAudio = false,
   thumbnailDataUrl,
   mediaBlob,
 }) {
@@ -175,6 +176,7 @@ export async function publishToGallery({
       fps,
       frameCount,
       mimeType,
+      hasAudio: Boolean(hasAudio),
       thumbnailDataUrl,
       mediaBase64,
     },

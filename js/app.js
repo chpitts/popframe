@@ -14,7 +14,7 @@ import {
   deleteFrame,
   duplicateFrame,
   blobToThumbnailDataUrl,
-} from './storage.js?v=4';
+} from './storage.js?v=5';
 import {
   unlockAudio,
   playShutter,
@@ -24,11 +24,11 @@ import {
   playCelebration,
   setSoundEnabled,
   isSoundEnabled,
-} from './audio.js?v=4';
-import { VoiceController } from './voice.js?v=4';
-import { CameraController } from './camera.js?v=4';
-import { exportVideo, exportGif, shareOrDownload, canExportVideo } from './export.js?v=4';
-import { renderQRToCanvas } from './qr.js?v=4';
+} from './audio.js?v=5';
+import { VoiceController } from './voice.js?v=5';
+import { CameraController } from './camera.js?v=5';
+import { exportVideo, exportGif, shareOrDownload, canExportVideo } from './export.js?v=5';
+import { renderQRToCanvas } from './qr.js?v=5';
 import {
   getCachedUsername,
   fetchMyProfile,
@@ -38,7 +38,8 @@ import {
   publishToGallery,
   rateGalleryVideo,
   deleteGalleryVideo,
-} from './gallery.js?v=4';
+} from './gallery.js?v=5';
+import { renderMusicBuffer } from './music.js?v=5';
 
 /* ==========================================================================
    App State
@@ -63,7 +64,7 @@ const state = {
   isCapturing: false,
   deferredInstallPrompt: null,
 
-  // Local Player modal state
+  // Local Player modal & Sound Studio state
   playerOpen: false,
   playerSourceView: 'capture',
   playerProject: null,
@@ -73,6 +74,13 @@ const state = {
   playerIndex: 0,
   playerTimerId: null,
   playerExporting: false,
+  playerAudioCtx: null,
+  playerAudioSources: [],
+  musicPreviewSource: null,
+  isRecordingVoiceover: false,
+  voiceoverRecorder: null,
+  voiceoverStream: null,
+  voiceoverChunks: [],
 
   // Public Gallery state
   gallerySort: 'newest', // 'newest' | 'top'
@@ -147,7 +155,7 @@ const els = {
   btnWatchMovie: $('btn-watch-movie'),
   filmstrip: $('filmstrip'),
 
-  // Player modal (local movie)
+  // Player modal (local movie) & Sound Studio
   playerModal: $('player-modal'),
   playerModalTitle: $('player-modal-title'),
   btnClosePlayer: $('btn-close-player'),
@@ -158,6 +166,16 @@ const els = {
   playerFpsSelect: $('player-fps-select'),
   btnDupFrame: $('btn-dup-frame'),
   btnDelFrame: $('btn-del-frame'),
+  soundStatusBadge: $('sound-status-badge'),
+  btnRecordVoiceover: $('btn-record-voiceover'),
+  voiceoverBtnLabel: $('voiceover-btn-label'),
+  btnClearVoiceover: $('btn-clear-voiceover'),
+  voiceoverStatusText: $('voiceover-status-text'),
+  musicTrackSelect: $('music-track-select'),
+  btnPreviewMusic: $('btn-preview-music'),
+  musicVolumeRow: $('music-volume-row'),
+  musicVolumeRange: $('music-volume-range'),
+  musicVolumeLabel: $('music-volume-label'),
   btnPublishGallery: $('btn-publish-gallery'),
   publishSuccessBanner: $('publish-success-banner'),
   btnViewInGallery: $('btn-view-in-gallery'),
@@ -170,6 +188,8 @@ const els = {
   // Gallery Player modal
   galleryPlayerModal: $('gallery-player-modal'),
   btnCloseGp: $('btn-close-gp'),
+  btnGpFullscreen: $('btn-gp-fullscreen'),
+  gpStage: $('gp-stage'),
   gpTitle: $('gp-title'),
   gpAuthor: $('gp-author'),
   gpMediaImg: $('gp-media-img'),
@@ -438,6 +458,7 @@ function renderPublicGallery() {
                 <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.14v14l11-7-11-7z"></path></svg>
               </div>
             </div>
+            ${v.hasAudio ? '<span class="audio-pill">&#128266; Sound</span>' : ''}
             <span class="thumb-badge">${v.frameCount} shots &middot; ${v.durationSec}s</span>
           </div>
           <div class="project-body">
@@ -521,16 +542,23 @@ function openGalleryPlayerModal(videoId) {
   state.activeGalleryVideoId = video.id;
   els.gpTitle.textContent = video.title;
   els.gpAuthor.textContent = `@${video.authorName}`;
-  els.gpMeta.textContent = `${video.frameCount} shots • ${video.fps} FPS • ${video.durationSec}s • ${formatDate(
-    video.createdAt
-  )}`;
+  els.gpMeta.textContent = `${video.frameCount} shots • ${video.fps} FPS • ${video.durationSec}s${
+    video.hasAudio ? ' • With Sound' : ''
+  } • ${formatDate(video.createdAt)}`;
 
-  if (video.mimeType === 'video/mp4') {
+  const isVideo = String(video.mimeType || '').startsWith('video/');
+  if (isVideo) {
     els.gpMediaImg.classList.add('hidden');
     els.gpMediaImg.removeAttribute('src');
+    els.gpMediaVideo.muted = false;
     els.gpMediaVideo.src = video.mediaUrl;
     els.gpMediaVideo.classList.remove('hidden');
-    els.gpMediaVideo.play().catch(() => {});
+    els.gpMediaVideo.load();
+    els.gpMediaVideo.play().catch(() => {
+      // If browser autoplay policy blocks unmuted autoplay, fallback to muted so user can tap unmute
+      els.gpMediaVideo.muted = true;
+      els.gpMediaVideo.play().catch(() => {});
+    });
   } else {
     els.gpMediaVideo.pause();
     els.gpMediaVideo.classList.add('hidden');
@@ -543,6 +571,32 @@ function openGalleryPlayerModal(videoId) {
   els.galleryPlayerModal.classList.remove('hidden');
 }
 
+function toggleGalleryFullscreen() {
+  const isVideoVisible = !els.gpMediaVideo.classList.contains('hidden');
+
+  if (document.fullscreenElement || document.webkitFullscreenElement) {
+    const exitFn = document.exitFullscreen || document.webkitExitFullscreen;
+    if (exitFn) exitFn.call(document).catch(() => {});
+    return;
+  }
+
+  // Native iOS Safari fullscreen video player
+  if (isVideoVisible && typeof els.gpMediaVideo.webkitEnterFullscreen === 'function') {
+    try {
+      els.gpMediaVideo.webkitEnterFullscreen();
+      return;
+    } catch {
+      // fall through
+    }
+  }
+
+  const target = isVideoVisible ? els.gpMediaVideo : els.gpStage;
+  const reqFn = target.requestFullscreen || target.webkitRequestFullscreen;
+  if (reqFn) {
+    reqFn.call(target).catch(() => {});
+  }
+}
+
 function updateGalleryPlayerRatingUI(video) {
   els.gpAvgBadge.innerHTML = formatAverageBadge(video.averageRating, video.ratingCount);
   els.gpCountText.textContent = formatRatingCount(video.ratingCount);
@@ -553,9 +607,14 @@ function updateGalleryPlayerRatingUI(video) {
 }
 
 function closeGalleryPlayerModal() {
+  if (document.fullscreenElement || document.webkitFullscreenElement) {
+    const exitFn = document.exitFullscreen || document.webkitExitFullscreen;
+    if (exitFn) exitFn.call(document).catch(() => {});
+  }
   state.activeGalleryVideoId = null;
   els.gpMediaVideo.pause();
   els.gpMediaVideo.removeAttribute('src');
+  els.gpMediaVideo.load();
   els.gpMediaImg.removeAttribute('src');
   els.galleryPlayerModal.classList.add('hidden');
 }
@@ -883,8 +942,317 @@ function renderFilmstripAndCounters(animateCounter = false) {
 }
 
 /* ==========================================================================
-   Local Movie Player, Publish to Gallery & Export Modal
+   Local Movie Player, Sound Studio (Voiceover + Music) & Video Publish Modal
    ========================================================================== */
+
+function getPlayerAudioCtx() {
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  if (!AudioCtx) return null;
+  if (!state.playerAudioCtx || state.playerAudioCtx.state === 'closed') {
+    state.playerAudioCtx = new AudioCtx();
+  }
+  if (state.playerAudioCtx.state === 'suspended') {
+    state.playerAudioCtx.resume().catch(() => {});
+  }
+  return state.playerAudioCtx;
+}
+
+function stopPlayerSound() {
+  for (const src of state.playerAudioSources) {
+    try {
+      src.stop();
+    } catch {
+      // ignore
+    }
+  }
+  state.playerAudioSources = [];
+}
+
+function stopMusicPreview() {
+  if (state.musicPreviewSource) {
+    try {
+      state.musicPreviewSource.stop();
+    } catch {
+      // ignore
+    }
+    state.musicPreviewSource = null;
+  }
+  els.btnPreviewMusic.textContent = 'Preview';
+}
+
+function getCurrentProjectSoundOptions() {
+  const proj = state.playerProject || {};
+  return {
+    voiceoverBlob: proj.voiceoverBlob || null,
+    musicTrack: proj.musicTrack || 'none',
+    musicVolume: typeof proj.musicVolume === 'number' ? proj.musicVolume : 0.45,
+  };
+}
+
+function updateSoundStudioUI() {
+  const { voiceoverBlob, musicTrack, musicVolume } = getCurrentProjectSoundOptions();
+  const hasVoice = Boolean(voiceoverBlob);
+  const hasMusic = Boolean(musicTrack && musicTrack !== 'none');
+
+  els.musicTrackSelect.value = musicTrack;
+  els.btnPreviewMusic.disabled = !hasMusic;
+  els.musicVolumeRow.classList.toggle('hidden', !hasMusic);
+  const pct = Math.round(musicVolume * 100);
+  els.musicVolumeRange.value = String(pct);
+  els.musicVolumeLabel.textContent = `${pct}%`;
+
+  els.btnClearVoiceover.classList.toggle('hidden', !hasVoice || state.isRecordingVoiceover);
+
+  if (state.isRecordingVoiceover) {
+    els.soundStatusBadge.textContent = 'REC ●';
+    els.soundStatusBadge.className = 'sound-badge recording';
+    els.btnRecordVoiceover.classList.add('btn-recording');
+    els.voiceoverBtnLabel.textContent = 'Stop Recording';
+    els.voiceoverStatusText.textContent = 'Speak now while your movie plays!';
+    return;
+  }
+
+  els.btnRecordVoiceover.classList.remove('btn-recording');
+  els.voiceoverBtnLabel.textContent = hasVoice ? 'Re-Record Voice' : 'Record Voiceover';
+  els.voiceoverStatusText.textContent = hasVoice
+    ? 'Voiceover saved! Hit Play to hear it.'
+    : 'Narrate while your movie plays!';
+
+  if (hasVoice && hasMusic) {
+    els.soundStatusBadge.textContent = 'Voice + Music';
+    els.soundStatusBadge.className = 'sound-badge has-sound';
+  } else if (hasVoice) {
+    els.soundStatusBadge.textContent = 'Voiceover';
+    els.soundStatusBadge.className = 'sound-badge has-sound';
+  } else if (hasMusic) {
+    els.soundStatusBadge.textContent = 'Music On';
+    els.soundStatusBadge.className = 'sound-badge has-sound';
+  } else {
+    els.soundStatusBadge.textContent = 'Silent';
+    els.soundStatusBadge.className = 'sound-badge';
+  }
+}
+
+async function startPlayerSound(offsetSec = 0) {
+  stopPlayerSound();
+  stopMusicPreview();
+  if (!state.playerOpen || !state.playerPlaying || state.isRecordingVoiceover) return;
+
+  const { voiceoverBlob, musicTrack, musicVolume } = getCurrentProjectSoundOptions();
+  const hasVoice = Boolean(voiceoverBlob);
+  const hasMusic = Boolean(musicTrack && musicTrack !== 'none');
+  if (!hasVoice && !hasMusic) return;
+
+  const ctx = getPlayerAudioCtx();
+  if (!ctx) return;
+
+  const fps = Number(els.playerFpsSelect.value) || 8;
+  const movieDurSec = Math.max(0.4, state.playerFrames.length / fps);
+  const safeOffset = Math.max(0, Math.min(movieDurSec, offsetSec));
+
+  try {
+    const [voiceBuf, musicBuf] = await Promise.all([
+      hasVoice
+        ? voiceoverBlob
+            .arrayBuffer()
+            .then((ab) => ctx.decodeAudioData(ab.slice(0)))
+            .catch(() => null)
+        : Promise.resolve(null),
+      hasMusic ? renderMusicBuffer(musicTrack, movieDurSec).catch(() => null) : Promise.resolve(null),
+    ]);
+
+    // Bail if user paused/closed while decoding
+    if (!state.playerOpen || !state.playerPlaying || state.isRecordingVoiceover) return;
+
+    const now = ctx.currentTime + 0.01;
+    if (musicBuf && safeOffset < musicBuf.duration) {
+      const mSrc = ctx.createBufferSource();
+      mSrc.buffer = musicBuf;
+      const mGain = ctx.createGain();
+      mGain.gain.setValueAtTime(musicVolume, now);
+      mSrc.connect(mGain);
+      mGain.connect(ctx.destination);
+      mSrc.start(now, safeOffset);
+      state.playerAudioSources.push(mSrc);
+    }
+    if (voiceBuf && safeOffset < voiceBuf.duration) {
+      const vSrc = ctx.createBufferSource();
+      vSrc.buffer = voiceBuf;
+      const vGain = ctx.createGain();
+      vGain.gain.setValueAtTime(1.0, now);
+      vSrc.connect(vGain);
+      vGain.connect(ctx.destination);
+      vSrc.start(now, safeOffset);
+      state.playerAudioSources.push(vSrc);
+    }
+  } catch (err) {
+    console.warn('Preview sound playback skipped:', err);
+  }
+}
+
+async function toggleMusicPreview() {
+  unlockAudio();
+  if (state.musicPreviewSource) {
+    stopMusicPreview();
+    return;
+  }
+
+  const trackId = els.musicTrackSelect.value;
+  if (!trackId || trackId === 'none') return;
+
+  // Pause main movie audio so preview is crystal clear
+  state.playerPlaying = false;
+  clearInterval(state.playerTimerId);
+  stopPlayerSound();
+  updatePlayerControls();
+
+  const ctx = getPlayerAudioCtx();
+  if (!ctx) return;
+
+  els.btnPreviewMusic.textContent = 'Loading...';
+  try {
+    const buf = await renderMusicBuffer(trackId, 4.5);
+    if (!buf) {
+      els.btnPreviewMusic.textContent = 'Preview';
+      return;
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    const gain = ctx.createGain();
+    const vol = (Number(els.musicVolumeRange.value) || 45) / 100;
+    gain.gain.setValueAtTime(vol, ctx.currentTime);
+    src.connect(gain);
+    gain.connect(ctx.destination);
+    src.onended = () => {
+      if (state.musicPreviewSource === src) {
+        state.musicPreviewSource = null;
+        els.btnPreviewMusic.textContent = 'Preview';
+      }
+    };
+    state.musicPreviewSource = src;
+    els.btnPreviewMusic.textContent = 'Stop';
+    src.start();
+  } catch {
+    els.btnPreviewMusic.textContent = 'Preview';
+  }
+}
+
+function getBestAudioMimeType() {
+  if (typeof MediaRecorder === 'undefined') return '';
+  const candidates = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus'];
+  for (const t of candidates) {
+    if (MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t)) return t;
+  }
+  return '';
+}
+
+async function startVoiceoverRecording() {
+  if (state.isRecordingVoiceover || state.playerExporting || !state.playerProject) return;
+  unlockAudio();
+  stopPlayerSound();
+  stopMusicPreview();
+
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    els.voiceoverStatusText.textContent = 'Microphone is unavailable on this browser.';
+    return;
+  }
+
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true },
+      video: false,
+    });
+
+    const audioMime = getBestAudioMimeType();
+    const recorder = audioMime
+      ? new MediaRecorder(stream, { mimeType: audioMime })
+      : new MediaRecorder(stream);
+
+    state.voiceoverStream = stream;
+    state.voiceoverRecorder = recorder;
+    state.voiceoverChunks = [];
+    state.isRecordingVoiceover = true;
+
+    recorder.ondataavailable = (e) => {
+      if (e.data && e.data.size > 0) state.voiceoverChunks.push(e.data);
+    };
+
+    recorder.onstop = async () => {
+      const chunks = state.voiceoverChunks;
+      const mime = recorder.mimeType || audioMime || 'audio/webm';
+      if (state.voiceoverStream) {
+        state.voiceoverStream.getTracks().forEach((t) => t.stop());
+      }
+      state.voiceoverStream = null;
+      state.voiceoverRecorder = null;
+      state.voiceoverChunks = [];
+      state.isRecordingVoiceover = false;
+
+      if (chunks.length && state.playerProject) {
+        const blob = new Blob(chunks, { type: mime });
+        state.playerProject.voiceoverBlob = blob;
+        await updateProject(state.playerProject.id, { voiceoverBlob: blob });
+        if (state.currentProject && state.currentProject.id === state.playerProject.id) {
+          state.currentProject.voiceoverBlob = blob;
+        }
+      }
+
+      updateSoundStudioUI();
+      if (state.playerOpen) {
+        // Auto-play back from Frame 1 so kids immediately hear their voiceover!
+        state.playerIndex = 0;
+        state.playerPlaying = true;
+        drawPlayerFrame(0);
+        updatePlayerControls();
+        startPlayerLoop();
+      }
+    };
+
+    // Rewind movie to Frame 1 and play through once while recording voiceover
+    state.playerIndex = 0;
+    state.playerPlaying = true;
+    drawPlayerFrame(0);
+    updatePlayerControls();
+    updateSoundStudioUI();
+
+    recorder.start(150);
+    startPlayerLoop({ stopAtEndForVoiceover: true });
+  } catch (err) {
+    console.warn('Voiceover mic error:', err);
+    state.isRecordingVoiceover = false;
+    updateSoundStudioUI();
+    els.voiceoverStatusText.textContent = 'Allow microphone access to record a voiceover!';
+  }
+}
+
+function stopVoiceoverRecording() {
+  clearInterval(state.playerTimerId);
+  if (state.voiceoverRecorder && state.voiceoverRecorder.state !== 'inactive') {
+    try {
+      state.voiceoverRecorder.stop();
+    } catch {
+      // ignore
+    }
+  } else {
+    if (state.voiceoverStream) {
+      state.voiceoverStream.getTracks().forEach((t) => t.stop());
+      state.voiceoverStream = null;
+    }
+    state.isRecordingVoiceover = false;
+    updateSoundStudioUI();
+  }
+}
+
+async function clearVoiceover() {
+  if (!state.playerProject || state.isRecordingVoiceover) return;
+  stopPlayerSound();
+  state.playerProject.voiceoverBlob = null;
+  await updateProject(state.playerProject.id, { voiceoverBlob: null });
+  if (state.currentProject && state.currentProject.id === state.playerProject.id) {
+    state.currentProject.voiceoverBlob = null;
+  }
+  updateSoundStudioUI();
+}
 
 async function openPlayerModal(project, startIndex = 0, sourceView = 'capture') {
   unlockAudio();
@@ -900,7 +1268,12 @@ async function openPlayerModal(project, startIndex = 0, sourceView = 'capture') 
 
   state.playerOpen = true;
   state.playerSourceView = sourceView;
-  state.playerProject = { ...project };
+  state.playerProject = {
+    musicTrack: 'none',
+    musicVolume: 0.45,
+    voiceoverBlob: null,
+    ...project,
+  };
   state.playerFrames = frames;
   state.playerIndex = Math.min(startIndex, frames.length - 1);
   state.playerPlaying = true;
@@ -910,9 +1283,10 @@ async function openPlayerModal(project, startIndex = 0, sourceView = 'capture') 
   els.playerFpsSelect.value = String(project.fps || 8);
   els.exportStatusWrap.classList.add('hidden');
   els.publishSuccessBanner.classList.add('hidden');
-  els.btnPublishGallery.disabled = false;
+  els.btnPublishGallery.disabled = !canExportVideo();
   els.btnExportVideo.disabled = !canExportVideo();
   els.btnExportGif.disabled = false;
+  updateSoundStudioUI();
   els.playerModal.classList.remove('hidden');
 
   await loadPlayerImages();
@@ -962,21 +1336,41 @@ function updatePlayerControls() {
   els.btnPlayPause.textContent = state.playerPlaying ? 'Pause' : 'Play';
 }
 
-function startPlayerLoop() {
+function startPlayerLoop({ stopAtEndForVoiceover = false } = {}) {
   clearInterval(state.playerTimerId);
   if (!state.playerPlaying || !state.playerFrames.length) return;
   const fps = Number(els.playerFpsSelect.value) || 8;
+
+  if (!stopAtEndForVoiceover) {
+    startPlayerSound(state.playerIndex / fps);
+  }
+
   state.playerTimerId = setInterval(() => {
     if (!state.playerOpen || !state.playerPlaying || !state.playerFrames.length) return;
-    state.playerIndex = (state.playerIndex + 1) % state.playerFrames.length;
+
+    if (stopAtEndForVoiceover && state.playerIndex >= state.playerFrames.length - 1) {
+      stopVoiceoverRecording();
+      return;
+    }
+
+    const nextIndex = (state.playerIndex + 1) % state.playerFrames.length;
+    state.playerIndex = nextIndex;
     drawPlayerFrame(state.playerIndex);
     updatePlayerControls();
+
+    // Restart synced audio cleanly when movie loops back to frame 0
+    if (nextIndex === 0 && !stopAtEndForVoiceover) {
+      startPlayerSound(0);
+    }
   }, Math.max(30, Math.round(1000 / fps)));
 }
 
 function closePlayerModal() {
   if (state.playerExporting) return;
+  if (state.isRecordingVoiceover) stopVoiceoverRecording();
   clearInterval(state.playerTimerId);
+  stopPlayerSound();
+  stopMusicPreview();
   state.playerOpen = false;
   state.playerImages = [];
   els.playerModal.classList.add('hidden');
@@ -992,6 +1386,7 @@ function closePlayerModal() {
 
 async function handlePublishCurrentMovie() {
   if (state.playerExporting || !state.playerFrames.length || !state.playerProject) return;
+  if (state.isRecordingVoiceover) stopVoiceoverRecording();
 
   // Require a unique creator name before publishing (no login needed!)
   if (!state.username) {
@@ -1002,43 +1397,50 @@ async function handlePublishCurrentMovie() {
   state.playerExporting = true;
   state.playerPlaying = false;
   clearInterval(state.playerTimerId);
+  stopPlayerSound();
+  stopMusicPreview();
   updatePlayerControls();
 
   els.btnPublishGallery.disabled = true;
   els.btnExportVideo.disabled = true;
   els.btnExportGif.disabled = true;
+  els.btnRecordVoiceover.disabled = true;
   els.publishSuccessBanner.classList.add('hidden');
   els.exportStatusWrap.classList.remove('hidden');
 
   const fps = Number(els.playerFpsSelect.value) || 8;
+  const soundOpts = getCurrentProjectSoundOptions();
   const onProgress = (pct, text) => {
     els.exportStatusText.textContent = text;
     els.exportProgressFill.style.width = `${Math.round(pct * 100)}%`;
   };
 
   try {
-    // Encode compact cross-platform animated GIF (plays identically on Android & iOS!)
-    const targetW = state.playerFrames.length > 45 ? 300 : 380;
-    const gifRes = await exportGif(
+    // Export real MP4/WebM video (with voiceover + background music mixed in!)
+    const videoRes = await exportVideo(
       state.playerFrames,
       fps,
-      (p, msg) => onProgress(p * 0.72, msg),
-      targetW
+      (p, msg) => onProgress(p * 0.78, msg),
+      {
+        ...soundOpts,
+        maxWidth: 854,
+      }
     );
 
-    onProgress(0.8, 'Creating cover thumbnail...');
+    onProgress(0.84, 'Creating cover thumbnail...');
     const thumb =
-      (await blobToThumbnailDataUrl(state.playerFrames[0].blob, 360)) ||
+      (await blobToThumbnailDataUrl(state.playerFrames[0].blob, 400)) ||
       state.playerProject.thumbnail;
 
-    onProgress(0.88, 'Publishing to Public Gallery...');
+    onProgress(0.9, 'Publishing video to Public Gallery...');
     const created = await publishToGallery({
       title: state.playerProject.name,
       fps,
       frameCount: state.playerFrames.length,
-      mimeType: gifRes.mimeType,
+      mimeType: videoRes.mimeType,
+      hasAudio: Boolean(videoRes.hasAudio),
       thumbnailDataUrl: thumb,
-      mediaBlob: gifRes.blob,
+      mediaBlob: videoRes.blob,
     });
 
     onProgress(1, 'Published!');
@@ -1058,25 +1460,32 @@ async function handlePublishCurrentMovie() {
     }
   } finally {
     state.playerExporting = false;
-    els.btnPublishGallery.disabled = false;
+    els.btnPublishGallery.disabled = !canExportVideo();
     els.btnExportVideo.disabled = !canExportVideo();
     els.btnExportGif.disabled = false;
+    els.btnRecordVoiceover.disabled = false;
   }
 }
 
 async function runExport(format) {
   if (state.playerExporting || !state.playerFrames.length) return;
+  if (state.isRecordingVoiceover) stopVoiceoverRecording();
+
   state.playerExporting = true;
   state.playerPlaying = false;
   clearInterval(state.playerTimerId);
+  stopPlayerSound();
+  stopMusicPreview();
   updatePlayerControls();
 
   els.btnPublishGallery.disabled = true;
   els.btnExportVideo.disabled = true;
   els.btnExportGif.disabled = true;
+  els.btnRecordVoiceover.disabled = true;
   els.exportStatusWrap.classList.remove('hidden');
 
   const fps = Number(els.playerFpsSelect.value) || 8;
+  const soundOpts = getCurrentProjectSoundOptions();
   const safeName = (state.playerProject.name || 'popframe-movie')
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
@@ -1091,7 +1500,10 @@ async function runExport(format) {
     const res =
       format === 'gif'
         ? await exportGif(state.playerFrames, fps, onProgress)
-        : await exportVideo(state.playerFrames, fps, onProgress);
+        : await exportVideo(state.playerFrames, fps, onProgress, {
+            ...soundOpts,
+            maxWidth: 960,
+          });
 
     const filename = `${safeName || 'popframe-movie'}.${res.ext}`;
     const outcome = await shareOrDownload(res.blob, filename, state.playerProject.name);
@@ -1102,12 +1514,13 @@ async function runExport(format) {
   } catch (err) {
     console.error('Export failed:', err);
     els.exportStatusText.textContent =
-      (err && err.message) || 'Export hit a snag. Try Save Animated GIF!';
+      (err && err.message) || 'Export hit a snag. Try again!';
   } finally {
     state.playerExporting = false;
-    els.btnPublishGallery.disabled = false;
+    els.btnPublishGallery.disabled = !canExportVideo();
     els.btnExportVideo.disabled = !canExportVideo();
     els.btnExportGif.disabled = false;
+    els.btnRecordVoiceover.disabled = false;
   }
 }
 
@@ -1272,6 +1685,7 @@ function wireEvents() {
 
   // Gallery Player modal events
   els.btnCloseGp.addEventListener('click', () => closeGalleryPlayerModal());
+  els.btnGpFullscreen.addEventListener('click', () => toggleGalleryFullscreen());
   els.galleryPlayerModal.addEventListener('click', (e) => {
     if (e.target === els.galleryPlayerModal) closeGalleryPlayerModal();
   });
@@ -1459,21 +1873,71 @@ function wireEvents() {
   });
 
   els.btnPlayPause.addEventListener('click', () => {
+    if (state.isRecordingVoiceover) {
+      stopVoiceoverRecording();
+      return;
+    }
     state.playerPlaying = !state.playerPlaying;
     updatePlayerControls();
     if (state.playerPlaying) {
       startPlayerLoop();
     } else {
       clearInterval(state.playerTimerId);
+      stopPlayerSound();
     }
   });
 
   els.playerRange.addEventListener('input', () => {
+    if (state.isRecordingVoiceover) return;
     state.playerPlaying = false;
     clearInterval(state.playerTimerId);
+    stopPlayerSound();
     state.playerIndex = Number(els.playerRange.value) || 0;
     drawPlayerFrame(state.playerIndex);
     updatePlayerControls();
+  });
+
+  // Sound Studio controls (Voiceover + Free Music Library)
+  els.btnRecordVoiceover.addEventListener('click', () => {
+    if (state.isRecordingVoiceover) {
+      stopVoiceoverRecording();
+    } else {
+      startVoiceoverRecording();
+    }
+  });
+
+  els.btnClearVoiceover.addEventListener('click', () => clearVoiceover());
+
+  els.musicTrackSelect.addEventListener('change', async () => {
+    stopMusicPreview();
+    const trackId = els.musicTrackSelect.value || 'none';
+    if (state.playerProject) {
+      state.playerProject.musicTrack = trackId;
+      await updateProject(state.playerProject.id, { musicTrack: trackId });
+      if (state.currentProject && state.currentProject.id === state.playerProject.id) {
+        state.currentProject.musicTrack = trackId;
+      }
+    }
+    updateSoundStudioUI();
+    if (state.playerPlaying && !state.isRecordingVoiceover) {
+      const fps = Number(els.playerFpsSelect.value) || 8;
+      startPlayerSound(state.playerIndex / fps);
+    }
+  });
+
+  els.btnPreviewMusic.addEventListener('click', () => toggleMusicPreview());
+
+  els.musicVolumeRange.addEventListener('input', async () => {
+    const pct = Number(els.musicVolumeRange.value) || 45;
+    els.musicVolumeLabel.textContent = `${pct}%`;
+    const vol = pct / 100;
+    if (state.playerProject) {
+      state.playerProject.musicVolume = vol;
+      await updateProject(state.playerProject.id, { musicVolume: vol });
+      if (state.currentProject && state.currentProject.id === state.playerProject.id) {
+        state.currentProject.musicVolume = vol;
+      }
+    }
   });
 
   els.playerFpsSelect.addEventListener('change', async () => {

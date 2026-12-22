@@ -18,7 +18,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Nunito:wght@600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=4" />
+  <link rel="stylesheet" href="./styles.css?v=5" />
 </head>
 <body>
   <!-- ======================================================================
@@ -309,15 +309,56 @@
           </div>
         </div>
 
+        <div class="sound-studio-panel">
+          <div class="sound-studio-header">
+            <strong>Add Sound (Voiceover + Free Music)</strong>
+            <span id="sound-status-badge" class="sound-badge">Silent</span>
+          </div>
+
+          <div class="sound-row">
+            <button id="btn-record-voiceover" class="btn btn-primary btn-sm" type="button">
+              <svg class="icon-svg" style="width:17px;height:17px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"></path>
+                <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+                <line x1="12" x2="12" y1="19" y2="22"></line>
+              </svg>
+              <span id="voiceover-btn-label">Record Voiceover</span>
+            </button>
+
+            <button id="btn-clear-voiceover" class="btn btn-danger-soft btn-sm hidden" type="button">Clear Voice</button>
+            <span id="voiceover-status-text" class="sound-hint">Narrate while your movie plays!</span>
+          </div>
+
+          <div class="sound-row">
+            <label for="music-track-select" style="font-weight:800; font-size:0.88rem;">Music:</label>
+            <select id="music-track-select" class="studio-select sound-select" aria-label="Background music track">
+              <option value="none">No Music</option>
+              <option value="sunny">Sunny Adventure (Happy)</option>
+              <option value="space">Space Rocket (Sci-Fi)</option>
+              <option value="dino">Dino Stomp (Funky)</option>
+              <option value="circus">Silly Bounce (Cartoon)</option>
+              <option value="spooky">Sneaky Mystery (Spooky)</option>
+              <option value="hero">Super Hero (Epic)</option>
+            </select>
+            <button id="btn-preview-music" class="btn btn-soft btn-sm" type="button" disabled>Preview</button>
+          </div>
+
+          <div id="music-volume-row" class="sound-row hidden">
+            <label for="music-volume-range" style="font-weight:800; font-size:0.84rem; color:var(--ink-muted);">Music Vol:</label>
+            <input id="music-volume-range" type="range" min="10" max="100" value="45" style="flex:1; accent-color:var(--teal);" aria-label="Music volume" />
+            <span id="music-volume-label" style="font-weight:800; font-size:0.82rem; min-width:36px;">45%</span>
+          </div>
+        </div>
+
         <div class="export-panel">
-          <strong style="font-family:var(--font-display); font-size:1.05rem;">Share &amp; Save Your Movie</strong>
+          <strong style="font-family:var(--font-display); font-size:1.05rem;">Publish &amp; Save Video</strong>
 
           <button id="btn-publish-gallery" class="btn btn-primary" type="button">
             <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M12 19V5"></path>
               <path d="m5 12 7-7 7 7"></path>
             </svg>
-            <span>Publish to Public Gallery</span>
+            <span>Publish Video to Public Gallery</span>
           </button>
 
           <div id="publish-success-banner" class="publish-banner hidden">
@@ -327,7 +368,7 @@
 
           <div class="export-buttons">
             <button id="btn-export-video" class="btn btn-teal btn-sm" type="button">Save Video (MP4)</button>
-            <button id="btn-export-gif" class="btn btn-sun btn-sm" type="button">Save Animated GIF</button>
+            <button id="btn-export-gif" class="btn btn-sun btn-sm" type="button">Save Silent GIF</button>
           </div>
 
           <div id="export-status-wrap" class="hidden">
@@ -342,21 +383,32 @@
   </div>
 
   <!-- ======================================================================
-       MODAL 2: PUBLIC GALLERY MOVIE PLAYER & 1-5 STAR RATING
+       MODAL 2: PUBLIC GALLERY THEATER PLAYER & 1-5 STAR RATING
        ====================================================================== -->
   <div id="gallery-player-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="gp-title">
-    <div class="modal-card">
+    <div class="modal-card gallery-theater-card">
       <div class="modal-header">
-        <div>
-          <h3 id="gp-title">Movie</h3>
+        <div style="min-width:0;">
+          <h3 id="gp-title" style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">Movie</h3>
           <span id="gp-author" class="author-tag" style="margin-top:4px;">@Creator</span>
         </div>
-        <button id="btn-close-gp" class="modal-close" type="button" aria-label="Close gallery movie">&times;</button>
+        <div style="display:flex; align-items:center; gap:8px; flex-shrink:0;">
+          <button id="btn-gp-fullscreen" class="btn btn-teal btn-sm" type="button" aria-label="Full screen">
+            <svg class="icon-svg" style="width:17px;height:17px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M8 3H5a2 2 0 0 0-2 2v3"></path>
+              <path d="M21 8V5a2 2 0 0 0-2-2h-3"></path>
+              <path d="M3 16v3a2 2 0 0 0 2 2h3"></path>
+              <path d="M16 21h3a2 2 0 0 0 2-2v-3"></path>
+            </svg>
+            <span>Full Screen</span>
+          </button>
+          <button id="btn-close-gp" class="modal-close" type="button" aria-label="Close gallery movie">&times;</button>
+        </div>
       </div>
-      <div class="modal-body">
-        <div class="gallery-player-stage">
+      <div class="modal-body gallery-theater-body">
+        <div id="gp-stage" class="gallery-player-stage gallery-theater-stage">
           <img id="gp-media-img" class="hidden" alt="Stop motion movie playback" />
-          <video id="gp-media-video" class="hidden" playsinline autoplay loop muted controls></video>
+          <video id="gp-media-video" class="hidden" playsinline autoplay loop controls></video>
         </div>
 
         <div id="gp-meta" class="project-meta" style="justify-content:center;"></div>
@@ -511,6 +563,6 @@
     </div>
   </div>
 
-  <script type="module" src="./js/app.js?v=4"></script>
+  <script type="module" src="./js/app.js?v=5"></script>
 </body>
 </html>

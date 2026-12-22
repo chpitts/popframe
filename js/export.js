@@ -1,7 +1,9 @@
 /**
- * PopFrame Video & Animated GIF Exporter
- * Supports MP4/WebM via MediaRecorder AND pure-JS Animated GIF89a (100% offline, works on iOS + Android).
+ * PopFrame Video (with Voiceover + Music Audio) & Animated GIF Exporter
+ * Supports MP4 (preferred on iOS Safari & Chrome) / WebM via MediaRecorder + Web Audio mixing.
  */
+
+import { renderMusicBuffer } from './music.js?v=5';
 
 function loadFrameImage(blob) {
   return new Promise((resolve, reject) => {
@@ -19,15 +21,23 @@ function loadFrameImage(blob) {
   });
 }
 
-function getBestVideoMimeType() {
+function getBestVideoMimeType(withAudio = false) {
   if (typeof MediaRecorder === 'undefined') return null;
-  const candidates = [
-    'video/mp4;codecs=avc1.42E01E',
-    'video/mp4',
-    'video/webm;codecs=vp9',
-    'video/webm;codecs=vp8',
-    'video/webm',
-  ];
+  const candidates = withAudio
+    ? [
+        'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
+        'video/mp4',
+        'video/webm;codecs=vp8,opus',
+        'video/webm;codecs=vp9,opus',
+        'video/webm',
+      ]
+    : [
+        'video/mp4;codecs=avc1.42E01E',
+        'video/mp4',
+        'video/webm;codecs=vp9',
+        'video/webm;codecs=vp8',
+        'video/webm',
+      ];
   for (const type of candidates) {
     if (MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(type)) {
       return type;
@@ -41,30 +51,38 @@ export function canExportVideo() {
     typeof MediaRecorder !== 'undefined' &&
     typeof HTMLCanvasElement !== 'undefined' &&
     typeof HTMLCanvasElement.prototype.captureStream === 'function' &&
-    getBestVideoMimeType() !== null
+    getBestVideoMimeType(false) !== null
   );
 }
 
 /**
- * Exports frames to an MP4 (preferred on iOS Safari / modern Chrome) or WebM video blob.
+ * Exports frames + optional voiceover & background music to an MP4 (preferred) or WebM video blob.
  */
-export async function exportVideo(frames, fps = 8, onProgress = () => {}) {
+export async function exportVideo(frames, fps = 8, onProgress = () => {}, options = {}) {
   if (!frames.length) throw new Error('No frames to export');
   if (!canExportVideo()) {
-    throw new Error('Video recording is not supported in this browser. Try Animated GIF instead!');
+    throw new Error('Video recording is not supported in this browser.');
   }
+
+  const {
+    voiceoverBlob = null,
+    musicTrack = 'none',
+    musicVolume = 0.45,
+    maxWidth = 960,
+  } = options || {};
 
   onProgress(0.05, 'Loading frames...');
   const images = [];
   for (let i = 0; i < frames.length; i++) {
     images.push(await loadFrameImage(frames[i].blob));
-    onProgress(0.05 + 0.25 * ((i + 1) / frames.length), `Preparing frame ${i + 1}/${frames.length}...`);
+    onProgress(
+      0.05 + 0.18 * ((i + 1) / frames.length),
+      `Preparing frame ${i + 1}/${frames.length}...`
+    );
   }
 
-  // Cap export resolution at 1280px wide for snappy mobile encoding
   const first = images[0];
-  const maxW = 1280;
-  const scale = Math.min(1, maxW / (first.naturalWidth || 640));
+  const scale = Math.min(1, maxWidth / (first.naturalWidth || 640));
   // Ensure even dimensions for H.264/MP4 compatibility
   const width = Math.max(2, Math.round((first.naturalWidth * scale) / 2) * 2);
   const height = Math.max(2, Math.round((first.naturalHeight * scale) / 2) * 2);
@@ -79,13 +97,61 @@ export async function exportVideo(frames, fps = 8, onProgress = () => {}) {
   ctx.fillRect(0, 0, width, height);
   ctx.drawImage(images[0], 0, 0, width, height);
 
-  const mimeType = getBestVideoMimeType();
-  const stream = canvas.captureStream(Math.max(24, fps));
-  const recorderOptions = mimeType
-    ? { mimeType, videoBitsPerSecond: 3_000_000 }
-    : { videoBitsPerSecond: 3_000_000 };
+  const frameDelayMs = Math.max(30, Math.round(1000 / fps));
+  const tailMs = Math.min(250, frameDelayMs);
+  const totalDurationSec = (images.length * frameDelayMs + tailMs) / 1000;
 
-  const recorder = new MediaRecorder(stream, recorderOptions);
+  // Prepare mixed audio track (Voiceover + Music) if present
+  const wantsMusic = Boolean(musicTrack && musicTrack !== 'none');
+  const wantsVoice = Boolean(voiceoverBlob);
+  let audioCtx = null;
+  let audioStreamDest = null;
+  let voiceBuffer = null;
+  let musicBuffer = null;
+
+  if (wantsMusic || wantsVoice) {
+    onProgress(0.25, 'Mixing sound...');
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (AudioCtx) {
+      audioCtx = new AudioCtx();
+      if (audioCtx.state === 'suspended') {
+        await audioCtx.resume().catch(() => {});
+      }
+      if (wantsVoice) {
+        try {
+          const arr = await voiceoverBlob.arrayBuffer();
+          voiceBuffer = await audioCtx.decodeAudioData(arr.slice(0));
+        } catch (err) {
+          console.warn('Could not decode voiceover audio:', err);
+        }
+      }
+      if (wantsMusic) {
+        try {
+          musicBuffer = await renderMusicBuffer(musicTrack, totalDurationSec + 0.15);
+        } catch (err) {
+          console.warn('Could not render music track:', err);
+        }
+      }
+      if (voiceBuffer || musicBuffer) {
+        audioStreamDest = audioCtx.createMediaStreamDestination();
+      }
+    }
+  }
+
+  const hasAudio = Boolean(audioStreamDest);
+  const mimeType = getBestVideoMimeType(hasAudio);
+  const videoStream = canvas.captureStream(Math.max(24, fps));
+  const tracks = [...videoStream.getVideoTracks()];
+  if (audioStreamDest) {
+    tracks.push(...audioStreamDest.stream.getAudioTracks());
+  }
+  const combinedStream = new MediaStream(tracks);
+
+  const recorderOptions = mimeType
+    ? { mimeType, videoBitsPerSecond: 2_200_000, audioBitsPerSecond: 128_000 }
+    : { videoBitsPerSecond: 2_200_000 };
+
+  const recorder = new MediaRecorder(combinedStream, recorderOptions);
   const chunks = [];
   recorder.ondataavailable = (e) => {
     if (e.data && e.data.size > 0) chunks.push(e.data);
@@ -94,31 +160,71 @@ export async function exportVideo(frames, fps = 8, onProgress = () => {}) {
   const stopPromise = new Promise((resolve, reject) => {
     recorder.onstop = () => {
       const actualMime = recorder.mimeType || mimeType || 'video/mp4';
-      const blob = new Blob(chunks, { type: actualMime });
-      const ext = actualMime.includes('mp4') ? 'mp4' : 'webm';
-      resolve({ blob, ext, mimeType: actualMime });
+      const baseMime = actualMime.split(';')[0].trim().toLowerCase() || 'video/mp4';
+      const blob = new Blob(chunks, { type: baseMime });
+      const ext = baseMime.includes('mp4') ? 'mp4' : 'webm';
+      resolve({ blob, ext, mimeType: baseMime, hasAudio });
     };
     recorder.onerror = (e) => reject(e.error || new Error('Recording failed'));
   });
 
   recorder.start(200);
-  const frameDelayMs = Math.max(30, Math.round(1000 / fps));
+
+  // Start mixed audio sources in sync with Frame 0
+  const activeSources = [];
+  if (audioCtx && audioStreamDest) {
+    const startAt = audioCtx.currentTime + 0.02;
+    if (musicBuffer) {
+      const mSrc = audioCtx.createBufferSource();
+      mSrc.buffer = musicBuffer;
+      const mGain = audioCtx.createGain();
+      mGain.gain.setValueAtTime(Math.max(0, Math.min(1, Number(musicVolume) || 0.45)), startAt);
+      mSrc.connect(mGain);
+      mGain.connect(audioStreamDest);
+      mSrc.start(startAt);
+      activeSources.push(mSrc);
+    }
+    if (voiceBuffer) {
+      const vSrc = audioCtx.createBufferSource();
+      vSrc.buffer = voiceBuffer;
+      const vGain = audioCtx.createGain();
+      vGain.gain.setValueAtTime(1.0, startAt);
+      vSrc.connect(vGain);
+      vGain.connect(audioStreamDest);
+      vSrc.start(startAt);
+      activeSources.push(vSrc);
+    }
+  }
 
   for (let i = 0; i < images.length; i++) {
     ctx.fillStyle = '#000';
     ctx.fillRect(0, 0, width, height);
     ctx.drawImage(images[i], 0, 0, width, height);
-    onProgress(0.3 + 0.65 * ((i + 1) / images.length), `Recording frame ${i + 1}/${images.length}...`);
+    onProgress(
+      0.3 + 0.65 * ((i + 1) / images.length),
+      `Recording video frame ${i + 1}/${images.length}...`
+    );
     await new Promise((r) => setTimeout(r, frameDelayMs));
   }
 
-  // Slight tail hold so final frame is not truncated
-  await new Promise((r) => setTimeout(r, Math.min(250, frameDelayMs)));
+  // Slight tail hold so final frame & audio tail are not clipped
+  await new Promise((r) => setTimeout(r, tailMs));
+
+  activeSources.forEach((s) => {
+    try {
+      s.stop();
+    } catch {
+      // ignore
+    }
+  });
   recorder.stop();
-  stream.getTracks().forEach((t) => t.stop());
+  combinedStream.getTracks().forEach((t) => t.stop());
 
   onProgress(0.98, 'Finishing video...');
   const result = await stopPromise;
+  if (audioCtx) {
+    audioCtx.close().catch(() => {});
+  }
   onProgress(1, 'Done!');
   return result;
 }

@@ -89,6 +89,9 @@ export async function createProject({ name, fps = 8 } = {}) {
     fps,
     frameCount: 0,
     thumbnail: null,
+    musicTrack: 'none',
+    musicVolume: 0.45,
+    voiceoverBlob: null,
     createdAt: now,
     updatedAt: now,
   };
