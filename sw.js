@@ -1,22 +1,22 @@
-const CACHE_NAME = 'popframe-v5';
+const CACHE_NAME = 'popframe-v6';
 const CORE_ASSETS = [
   './',
   './index.html',
-  './styles.css?v=5',
+  './styles.css?v=6',
   './manifest.json',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/apple-touch-icon.png',
   './icons/favicon-64.png',
-  './js/app.js?v=5',
-  './js/storage.js?v=5',
-  './js/audio.js?v=5',
-  './js/voice.js?v=5',
-  './js/camera.js?v=5',
-  './js/export.js?v=5',
-  './js/qr.js?v=5',
-  './js/gallery.js?v=5',
-  './js/music.js?v=5',
+  './js/app.js?v=6',
+  './js/storage.js?v=6',
+  './js/audio.js?v=6',
+  './js/voice.js?v=6',
+  './js/camera.js?v=6',
+  './js/export.js?v=6',
+  './js/qr.js?v=6',
+  './js/gallery.js?v=6',
+  './js/music.js?v=6',
 ];
 
 self.addEventListener('install', (event) => {

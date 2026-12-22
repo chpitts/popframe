@@ -18,7 +18,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Nunito:wght@600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=5" />
+  <link rel="stylesheet" href="./styles.css?v=6" />
 </head>
 <body>
   <!-- ======================================================================
@@ -279,11 +279,25 @@
         <h3 id="player-modal-title">Watch Movie</h3>
         <button id="btn-close-player" class="modal-close" type="button" aria-label="Close movie player">&times;</button>
       </div>
-      <div class="modal-body">
+
+      <div class="player-pinned-top">
         <div class="player-stage">
           <canvas id="player-canvas"></canvas>
+          <div id="vo-rec-badge" class="vo-rec-badge hidden" aria-live="polite">
+            <span class="vo-rec-dot"></span>
+            <span id="vo-rec-timer">REC 0.0s</span>
+          </div>
+          <div id="vo-countdown-overlay" class="vo-countdown-overlay hidden" aria-live="assertive">
+            <div id="vo-countdown-num" class="vo-countdown-num">3</div>
+            <span class="vo-countdown-label">Get ready to talk!</span>
+          </div>
+          <div id="vo-progress-track" class="vo-progress-track hidden">
+            <div id="vo-progress-fill" class="vo-progress-fill"></div>
+          </div>
         </div>
+      </div>
 
+      <div class="modal-body">
         <div class="player-scrubber">
           <button id="btn-play-pause" class="btn btn-primary btn-sm" type="button">Pause</button>
           <input id="player-range" type="range" min="0" max="0" value="0" aria-label="Frame scrubber" />
@@ -563,6 +577,6 @@
     </div>
   </div>
 
-  <script type="module" src="./js/app.js?v=5"></script>
+  <script type="module" src="./js/app.js?v=6"></script>
 </body>
 </html>

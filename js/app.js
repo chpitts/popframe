@@ -14,7 +14,7 @@ import {
   deleteFrame,
   duplicateFrame,
   blobToThumbnailDataUrl,
-} from './storage.js?v=5';
+} from './storage.js?v=6';
 import {
   unlockAudio,
   playShutter,
@@ -24,11 +24,11 @@ import {
   playCelebration,
   setSoundEnabled,
   isSoundEnabled,
-} from './audio.js?v=5';
-import { VoiceController } from './voice.js?v=5';
-import { CameraController } from './camera.js?v=5';
-import { exportVideo, exportGif, shareOrDownload, canExportVideo } from './export.js?v=5';
-import { renderQRToCanvas } from './qr.js?v=5';
+} from './audio.js?v=6';
+import { VoiceController } from './voice.js?v=6';
+import { CameraController } from './camera.js?v=6';
+import { exportVideo, exportGif, shareOrDownload, canExportVideo } from './export.js?v=6';
+import { renderQRToCanvas } from './qr.js?v=6';
 import {
   getCachedUsername,
   fetchMyProfile,
@@ -38,8 +38,8 @@ import {
   publishToGallery,
   rateGalleryVideo,
   deleteGalleryVideo,
-} from './gallery.js?v=5';
-import { renderMusicBuffer } from './music.js?v=5';
+} from './gallery.js?v=6';
+import { renderMusicBuffer } from './music.js?v=6';
 
 /* ==========================================================================
    App State
@@ -78,9 +78,12 @@ const state = {
   playerAudioSources: [],
   musicPreviewSource: null,
   isRecordingVoiceover: false,
+  voiceoverCountingDown: false,
+  voiceoverCountdownToken: 0,
   voiceoverRecorder: null,
   voiceoverStream: null,
   voiceoverChunks: [],
+  voiceoverRecTimerId: null,
 
   // Public Gallery state
   gallerySort: 'newest', // 'newest' | 'top'
@@ -160,6 +163,12 @@ const els = {
   playerModalTitle: $('player-modal-title'),
   btnClosePlayer: $('btn-close-player'),
   playerCanvas: $('player-canvas'),
+  voRecBadge: $('vo-rec-badge'),
+  voRecTimer: $('vo-rec-timer'),
+  voCountdownOverlay: $('vo-countdown-overlay'),
+  voCountdownNum: $('vo-countdown-num'),
+  voProgressTrack: $('vo-progress-track'),
+  voProgressFill: $('vo-progress-fill'),
   btnPlayPause: $('btn-play-pause'),
   playerRange: $('player-range'),
   playerFrameLabel: $('player-frame-label'),
@@ -1146,9 +1155,26 @@ function getBestAudioMimeType() {
   return '';
 }
 
+function hideVoiceoverOverlays() {
+  clearInterval(state.voiceoverRecTimerId);
+  state.voiceoverRecTimerId = null;
+  els.voCountdownOverlay.classList.add('hidden');
+  els.voRecBadge.classList.add('hidden');
+  els.voProgressTrack.classList.add('hidden');
+  els.voProgressFill.style.width = '0%';
+}
+
 async function startVoiceoverRecording() {
-  if (state.isRecordingVoiceover || state.playerExporting || !state.playerProject) return;
+  if (
+    state.isRecordingVoiceover ||
+    state.voiceoverCountingDown ||
+    state.playerExporting ||
+    !state.playerProject
+  ) {
+    return;
+  }
   unlockAudio();
+  clearInterval(state.playerTimerId);
   stopPlayerSound();
   stopMusicPreview();
 
@@ -1163,12 +1189,43 @@ async function startVoiceoverRecording() {
       video: false,
     });
 
+    // Show Frame 0 right on the pinned video canvas and run a 3-2-1 countdown
+    const token = ++state.voiceoverCountdownToken;
+    state.voiceoverCountingDown = true;
+    state.voiceoverStream = stream;
+    state.playerPlaying = false;
+    state.playerIndex = 0;
+    drawPlayerFrame(0);
+    updatePlayerControls();
+
+    els.btnRecordVoiceover.classList.add('btn-recording');
+    els.voiceoverBtnLabel.textContent = 'Cancel';
+    els.voiceoverStatusText.textContent = 'Watch the video — get ready to talk!';
+    els.soundStatusBadge.textContent = 'Get Ready...';
+    els.soundStatusBadge.className = 'sound-badge recording';
+    els.voCountdownOverlay.classList.remove('hidden');
+
+    for (let n = 3; n >= 1; n--) {
+      if (!state.playerOpen || !state.voiceoverCountingDown || state.voiceoverCountdownToken !== token) {
+        return;
+      }
+      els.voCountdownNum.textContent = String(n);
+      playTick(n === 1);
+      await new Promise((r) => setTimeout(r, 700));
+    }
+
+    if (!state.playerOpen || !state.voiceoverCountingDown || state.voiceoverCountdownToken !== token) {
+      return;
+    }
+
+    state.voiceoverCountingDown = false;
+    els.voCountdownOverlay.classList.add('hidden');
+
     const audioMime = getBestAudioMimeType();
     const recorder = audioMime
       ? new MediaRecorder(stream, { mimeType: audioMime })
       : new MediaRecorder(stream);
 
-    state.voiceoverStream = stream;
     state.voiceoverRecorder = recorder;
     state.voiceoverChunks = [];
     state.isRecordingVoiceover = true;
@@ -1178,6 +1235,7 @@ async function startVoiceoverRecording() {
     };
 
     recorder.onstop = async () => {
+      hideVoiceoverOverlays();
       const chunks = state.voiceoverChunks;
       const mime = recorder.mimeType || audioMime || 'audio/webm';
       if (state.voiceoverStream) {
@@ -1199,7 +1257,7 @@ async function startVoiceoverRecording() {
 
       updateSoundStudioUI();
       if (state.playerOpen) {
-        // Auto-play back from Frame 1 so kids immediately hear their voiceover!
+        // Auto-play back from Frame 1 so kids immediately see & hear their voiceover!
         state.playerIndex = 0;
         state.playerPlaying = true;
         drawPlayerFrame(0);
@@ -1208,25 +1266,48 @@ async function startVoiceoverRecording() {
       }
     };
 
-    // Rewind movie to Frame 1 and play through once while recording voiceover
+    // Rewind movie to Frame 1 and play live on the pinned canvas while recording
+    const fps = Number(els.playerFpsSelect.value) || 8;
+    const totalDurSec = Math.max(0.2, state.playerFrames.length / fps);
+    const startedAt = performance.now();
+
     state.playerIndex = 0;
     state.playerPlaying = true;
     drawPlayerFrame(0);
     updatePlayerControls();
     updateSoundStudioUI();
 
+    els.voRecBadge.classList.remove('hidden');
+    els.voProgressTrack.classList.remove('hidden');
+    els.voRecTimer.textContent = `REC 0.0s / ${totalDurSec.toFixed(1)}s`;
+    els.voProgressFill.style.width = '0%';
+
+    clearInterval(state.voiceoverRecTimerId);
+    state.voiceoverRecTimerId = setInterval(() => {
+      const elapsedSec = Math.min(totalDurSec, (performance.now() - startedAt) / 1000);
+      const pct = Math.min(100, (elapsedSec / totalDurSec) * 100);
+      els.voRecTimer.textContent = `REC ${elapsedSec.toFixed(1)}s / ${totalDurSec.toFixed(1)}s`;
+      els.voProgressFill.style.width = `${pct.toFixed(1)}%`;
+    }, 80);
+
     recorder.start(150);
     startPlayerLoop({ stopAtEndForVoiceover: true });
   } catch (err) {
     console.warn('Voiceover mic error:', err);
+    state.voiceoverCountingDown = false;
     state.isRecordingVoiceover = false;
+    hideVoiceoverOverlays();
     updateSoundStudioUI();
     els.voiceoverStatusText.textContent = 'Allow microphone access to record a voiceover!';
   }
 }
 
 function stopVoiceoverRecording() {
+  state.voiceoverCountdownToken++;
+  state.voiceoverCountingDown = false;
   clearInterval(state.playerTimerId);
+  hideVoiceoverOverlays();
+
   if (state.voiceoverRecorder && state.voiceoverRecorder.state !== 'inactive') {
     try {
       state.voiceoverRecorder.stop();
@@ -1244,7 +1325,7 @@ function stopVoiceoverRecording() {
 }
 
 async function clearVoiceover() {
-  if (!state.playerProject || state.isRecordingVoiceover) return;
+  if (!state.playerProject || state.isRecordingVoiceover || state.voiceoverCountingDown) return;
   stopPlayerSound();
   state.playerProject.voiceoverBlob = null;
   await updateProject(state.playerProject.id, { voiceoverBlob: null });
@@ -1286,6 +1367,7 @@ async function openPlayerModal(project, startIndex = 0, sourceView = 'capture') 
   els.btnPublishGallery.disabled = !canExportVideo();
   els.btnExportVideo.disabled = !canExportVideo();
   els.btnExportGif.disabled = false;
+  hideVoiceoverOverlays();
   updateSoundStudioUI();
   els.playerModal.classList.remove('hidden');
 
@@ -1340,16 +1422,26 @@ function startPlayerLoop({ stopAtEndForVoiceover = false } = {}) {
   clearInterval(state.playerTimerId);
   if (!state.playerPlaying || !state.playerFrames.length) return;
   const fps = Number(els.playerFpsSelect.value) || 8;
+  const frameDelayMs = Math.max(30, Math.round(1000 / fps));
 
   if (!stopAtEndForVoiceover) {
     startPlayerSound(state.playerIndex / fps);
   }
 
+  let shownTicks = 1; // Frame 0 is already drawn on screen
+
   state.playerTimerId = setInterval(() => {
     if (!state.playerOpen || !state.playerPlaying || !state.playerFrames.length) return;
 
-    if (stopAtEndForVoiceover && state.playerIndex >= state.playerFrames.length - 1) {
-      stopVoiceoverRecording();
+    if (stopAtEndForVoiceover) {
+      if (shownTicks >= state.playerFrames.length) {
+        stopVoiceoverRecording();
+        return;
+      }
+      state.playerIndex = shownTicks;
+      shownTicks += 1;
+      drawPlayerFrame(state.playerIndex);
+      updatePlayerControls();
       return;
     }
 
@@ -1359,16 +1451,17 @@ function startPlayerLoop({ stopAtEndForVoiceover = false } = {}) {
     updatePlayerControls();
 
     // Restart synced audio cleanly when movie loops back to frame 0
-    if (nextIndex === 0 && !stopAtEndForVoiceover) {
+    if (nextIndex === 0) {
       startPlayerSound(0);
     }
-  }, Math.max(30, Math.round(1000 / fps)));
+  }, frameDelayMs);
 }
 
 function closePlayerModal() {
   if (state.playerExporting) return;
-  if (state.isRecordingVoiceover) stopVoiceoverRecording();
+  if (state.isRecordingVoiceover || state.voiceoverCountingDown) stopVoiceoverRecording();
   clearInterval(state.playerTimerId);
+  hideVoiceoverOverlays();
   stopPlayerSound();
   stopMusicPreview();
   state.playerOpen = false;
@@ -1899,7 +1992,7 @@ function wireEvents() {
 
   // Sound Studio controls (Voiceover + Free Music Library)
   els.btnRecordVoiceover.addEventListener('click', () => {
-    if (state.isRecordingVoiceover) {
+    if (state.isRecordingVoiceover || state.voiceoverCountingDown) {
       stopVoiceoverRecording();
     } else {
       startVoiceoverRecording();

@@ -3,7 +3,7 @@
  * Supports MP4 (preferred on iOS Safari & Chrome) / WebM via MediaRecorder + Web Audio mixing.
  */
 
-import { renderMusicBuffer } from './music.js?v=5';
+import { renderMusicBuffer } from './music.js?v=6';
 
 function loadFrameImage(blob) {
   return new Promise((resolve, reject) => {
