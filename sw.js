@@ -1,21 +1,21 @@
-const CACHE_NAME = 'popframe-v3';
+const CACHE_NAME = 'popframe-v4';
 const CORE_ASSETS = [
   './',
   './index.html',
-  './styles.css',
+  './styles.css?v=4',
   './manifest.json',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/apple-touch-icon.png',
   './icons/favicon-64.png',
-  './js/app.js',
-  './js/storage.js',
-  './js/audio.js',
-  './js/voice.js',
-  './js/camera.js',
-  './js/export.js',
-  './js/qr.js',
-  './js/gallery.js',
+  './js/app.js?v=4',
+  './js/storage.js?v=4',
+  './js/audio.js?v=4',
+  './js/voice.js?v=4',
+  './js/camera.js?v=4',
+  './js/export.js?v=4',
+  './js/qr.js?v=4',
+  './js/gallery.js?v=4',
 ];
 
 self.addEventListener('install', (event) => {
@@ -41,8 +41,9 @@ self.addEventListener('fetch', (event) => {
   // Never cache live gallery / username / rating API calls
   if (url.pathname.startsWith('/api/')) return;
 
+  // Bypass browser HTTP cache on network-first checks so PWA updates apply immediately
   event.respondWith(
-    fetch(event.request)
+    fetch(event.request, { cache: 'no-cache' })
       .then((res) => {
         if (res && res.status === 200) {
           const copy = res.clone();

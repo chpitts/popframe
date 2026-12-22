@@ -14,7 +14,7 @@ import {
   deleteFrame,
   duplicateFrame,
   blobToThumbnailDataUrl,
-} from './storage.js';
+} from './storage.js?v=4';
 import {
   unlockAudio,
   playShutter,
@@ -24,11 +24,11 @@ import {
   playCelebration,
   setSoundEnabled,
   isSoundEnabled,
-} from './audio.js';
-import { VoiceController } from './voice.js';
-import { CameraController } from './camera.js';
-import { exportVideo, exportGif, shareOrDownload, canExportVideo } from './export.js';
-import { renderQRToCanvas } from './qr.js';
+} from './audio.js?v=4';
+import { VoiceController } from './voice.js?v=4';
+import { CameraController } from './camera.js?v=4';
+import { exportVideo, exportGif, shareOrDownload, canExportVideo } from './export.js?v=4';
+import { renderQRToCanvas } from './qr.js?v=4';
 import {
   getCachedUsername,
   fetchMyProfile,
@@ -38,7 +38,7 @@ import {
   publishToGallery,
   rateGalleryVideo,
   deleteGalleryVideo,
-} from './gallery.js';
+} from './gallery.js?v=4';
 
 /* ==========================================================================
    App State
@@ -1627,7 +1627,7 @@ function registerServiceWorker() {
     });
     window.addEventListener('load', () => {
       navigator.serviceWorker
-        .register('./sw.js')
+        .register('./sw.js', { updateViaCache: 'none' })
         .then((reg) => {
           reg.update().catch(() => {});
         })
