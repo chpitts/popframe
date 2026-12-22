@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>PopFrame — Fun Stop Motion Studio for Kids</title>
+  <meta name="description" content="A playful voice-controlled stop motion movie maker for kids on Android and iOS. Say Now, Picture, Capture, or Undo!" />
+  <meta name="theme-color" content="#FFCB47" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="PopFrame" />
+
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/png" href="./icons/favicon-64.png" />
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Nunito:wght@600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <!-- ======================================================================
+       VIEW 1: PROJECTS PAGE (Start Screen)
+       ====================================================================== -->
+  <section id="projects-view" aria-label="My Stop Motion Movies">
+    <header class="app-header">
+      <div class="brand">
+        <img src="./icons/icon-192.png" alt="PopFrame toy camera mascot" class="brand-icon" />
+        <div>
+          <h1 class="brand-title">PopFrame</h1>
+          <p class="brand-sub">Kids Stop-Motion Studio</p>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <button id="btn-open-qr" class="btn btn-soft btn-sm" type="button" aria-label="Share via QR Code">
+          <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="3" width="7" height="7" rx="1"></rect>
+            <rect x="14" y="3" width="7" height="7" rx="1"></rect>
+            <rect x="3" y="14" width="7" height="7" rx="1"></rect>
+            <path d="M14 14h3v3h-3zM20 14v3h-1M14 20h3M20 20h1"></path>
+          </svg>
+          <span>QR Share</span>
+        </button>
+
+        <button id="btn-open-install" class="btn btn-sun btn-sm" type="button">
+          <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3v12"></path>
+            <path d="m7 10 5 5 5-5"></path>
+            <path d="M5 20h14"></path>
+          </svg>
+          <span>Install App</span>
+        </button>
+      </div>
+    </header>
+
+    <main class="projects-main">
+      <div class="hero-studio">
+        <div class="hero-copy">
+          <h2>Ready to make a movie?</h2>
+          <p>Set up your toys, start a new movie, and snap photos hands-free just by speaking!</p>
+          <div class="voice-hints" aria-label="Voice commands">
+            <span class="hint-chip">Say "Now"</span>
+            <span class="hint-chip">Say "Picture"</span>
+            <span class="hint-chip">Say "Capture"</span>
+            <span class="hint-chip undo">Say "Undo" to toss last shot</span>
+          </div>
+        </div>
+        <div class="hero-cta">
+          <button id="btn-new-project" class="btn btn-primary btn-lg" type="button">
+            <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="9"></circle>
+              <path d="M12 8v8M8 12h8"></path>
+            </svg>
+            <span>Start New Movie</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="section-bar">
+        <h3>My Previous Movies</h3>
+        <span id="project-count-label" class="project-count-label">0 movies</span>
+      </div>
+
+      <div id="projects-grid" class="projects-grid"></div>
+
+      <div id="empty-projects" class="empty-projects hidden">
+        <img src="./icons/icon-192.png" alt="PopFrame Camera" />
+        <h4>No movies yet!</h4>
+        <p>Tap <strong>Start New Movie</strong> above to snap your first stop-motion adventure.</p>
+      </div>
+    </main>
+  </section>
+
+  <!-- ======================================================================
+       VIEW 2: CAPTURE STUDIO PAGE
+       ====================================================================== -->
+  <section id="capture-view" class="hidden" aria-label="Stop Motion Capture Studio">
+    <div class="capture-topbar">
+      <button id="btn-back-projects" class="capture-back" type="button">
+        <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="m15 18-6-6 6-6"></path>
+        </svg>
+        <span>Movies</span>
+      </button>
+
+      <input id="capture-project-title" class="project-title-input" type="text" maxlength="40" aria-label="Movie title" value="My Movie" />
+
+      <div id="frame-counter-pill" class="frame-counter-pill" aria-live="polite">
+        <span id="frame-count-num">0</span>
+        <span>shots</span>
+      </div>
+    </div>
+
+    <div class="viewfinder-stage">
+      <video id="camera-video" playsinline autoplay muted></video>
+      <canvas id="demo-canvas" class="hidden"></canvas>
+      <img id="onion-skin-img" class="hidden" alt="Previous frame ghost overlay" />
+      <div id="shutter-flash" class="shutter-flash"></div>
+
+      <button id="voice-pill" class="voice-pill listening" type="button" title="Tap to toggle voice listening">
+        <span class="voice-dot"></span>
+        <span id="voice-pill-text" class="voice-pill-text">Say "Now", "Picture", "Capture" or "Undo"</span>
+      </button>
+
+      <div id="interval-countdown" class="interval-countdown hidden" aria-live="assertive">
+        <div id="countdown-bubble" class="countdown-bubble">3</div>
+      </div>
+
+      <div id="command-banner" class="command-banner" aria-live="assertive">Picture!</div>
+
+      <div id="camera-fallback" class="camera-fallback hidden">
+        <h3>Camera needs a hand!</h3>
+        <p id="camera-error-msg">Allow camera access to shoot real stop-motion photos, or test the studio on our playful demo stage.</p>
+        <div class="camera-fallback-actions">
+          <button id="btn-retry-camera" class="btn btn-teal" type="button">Retry Camera</button>
+          <button id="btn-demo-stage" class="btn btn-sun" type="button">Try Demo Stage</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="capture-controls">
+      <!-- Settings Strip: Camera, FPS, Voice/Interval Mode, Onion Skin, Sound -->
+      <div class="settings-strip" role="toolbar" aria-label="Capture settings">
+        <div class="control-group">
+          <label for="camera-select" class="control-label">Cam</label>
+          <select id="camera-select" class="studio-select" aria-label="Select camera">
+            <option value="">Default Camera</option>
+          </select>
+        </div>
+
+        <div class="control-group">
+          <label for="fps-select" class="control-label">FPS</label>
+          <select id="fps-select" class="studio-select" aria-label="Frames per second">
+            <option value="4">4 FPS</option>
+            <option value="6">6 FPS</option>
+            <option value="8" selected>8 FPS</option>
+            <option value="10">10 FPS</option>
+            <option value="12">12 FPS</option>
+            <option value="15">15 FPS</option>
+            <option value="24">24 FPS</option>
+          </select>
+        </div>
+
+        <div class="mode-toggle" role="group" aria-label="Capture trigger mode">
+          <button id="mode-voice-btn" class="mode-btn active" type="button">Voice</button>
+          <button id="mode-interval-btn" class="mode-btn" type="button">Interval</button>
+        </div>
+
+        <div id="interval-picker-group" class="control-group hidden">
+          <label for="interval-select" class="control-label">Every</label>
+          <select id="interval-select" class="studio-select" aria-label="Interval seconds">
+            <option value="2">2 sec</option>
+            <option value="3" selected>3 sec</option>
+            <option value="5">5 sec</option>
+            <option value="10">10 sec</option>
+          </select>
+        </div>
+
+        <button id="btn-onion-toggle" class="toggle-chip active" type="button" aria-pressed="true" title="Show previous shot ghost overlay">
+          <span>Ghost: ON</span>
+        </button>
+
+        <button id="btn-sound-toggle" class="toggle-chip active" type="button" aria-pressed="true" title="Toggle camera shutter sound">
+          <span>Sound: ON</span>
+        </button>
+      </div>
+
+      <!-- Main Action Dock: Undo | Shutter | Watch -->
+      <div class="action-dock">
+        <button id="btn-undo-frame" class="dock-side-btn" type="button" disabled aria-label="Undo last frame">
+          <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M9 14 4 9l5-5"></path>
+            <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"></path>
+          </svg>
+          <span>Undo</span>
+        </button>
+
+        <button id="btn-shutter" class="shutter-btn" type="button" aria-label="Capture photo">
+          <span id="shutter-inner" class="shutter-inner">SNAP</span>
+        </button>
+
+        <button id="btn-watch-movie" class="dock-side-btn" type="button" disabled aria-label="Watch and save movie">
+          <svg class="icon-svg" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M8 5.14v14l11-7-11-7z"></path>
+          </svg>
+          <span>Watch</span>
+        </button>
+      </div>
+
+      <!-- Captured Frames Filmstrip -->
+      <div id="filmstrip" class="filmstrip-wrap" aria-label="Captured frames">
+        <div class="filmstrip-empty">Say "Now", "Picture", or "Capture" — or tap the red button!</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ======================================================================
+       MODAL 1: WATCH & EXPORT MOVIE
+       ====================================================================== -->
+  <div id="player-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="player-modal-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="player-modal-title">Watch Movie</h3>
+        <button id="btn-close-player" class="modal-close" type="button" aria-label="Close movie player">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="player-stage">
+          <canvas id="player-canvas"></canvas>
+        </div>
+
+        <div class="player-scrubber">
+          <button id="btn-play-pause" class="btn btn-primary btn-sm" type="button">Pause</button>
+          <input id="player-range" type="range" min="0" max="0" value="0" aria-label="Frame scrubber" />
+          <span id="player-frame-label" style="font-weight: 800; font-size: 0.9rem; min-width: 58px; text-align: right;">1 / 1</span>
+        </div>
+
+        <div class="player-controls-row">
+          <div style="display:flex; align-items:center; gap:8px;">
+            <label for="player-fps-select" style="font-weight:800; font-size:0.9rem;">Speed:</label>
+            <select id="player-fps-select" class="studio-select" style="background:var(--surface); color:var(--ink); border-color:var(--border);">
+              <option value="4">4 FPS</option>
+              <option value="6">6 FPS</option>
+              <option value="8">8 FPS</option>
+              <option value="10">10 FPS</option>
+              <option value="12">12 FPS</option>
+              <option value="15">15 FPS</option>
+              <option value="24">24 FPS</option>
+            </select>
+          </div>
+          <div style="display:flex; gap:8px;">
+            <button id="btn-dup-frame" class="btn btn-soft btn-sm" type="button">Duplicate Shot</button>
+            <button id="btn-del-frame" class="btn btn-danger-soft btn-sm" type="button">Delete Shot</button>
+          </div>
+        </div>
+
+        <div class="export-panel">
+          <strong style="font-family:var(--font-display); font-size:1.05rem;">Save & Share Your Movie</strong>
+          <div class="export-buttons">
+            <button id="btn-export-video" class="btn btn-teal" type="button">Save Video (MP4)</button>
+            <button id="btn-export-gif" class="btn btn-sun" type="button">Save Animated GIF</button>
+          </div>
+          <div id="export-status-wrap" class="hidden">
+            <div id="export-status-text" class="export-progress">Preparing...</div>
+            <div class="progress-track">
+              <div id="export-progress-fill" class="progress-fill"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================================================================
+       MODAL 2: SHARE VIA QR CODE
+       ====================================================================== -->
+  <div id="qr-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="qr-modal-title">
+    <div class="modal-card" style="max-width: 440px;">
+      <div class="modal-header">
+        <h3 id="qr-modal-title">Install via QR Code</h3>
+        <button id="btn-close-qr" class="modal-close" type="button" aria-label="Close QR modal">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="qr-card-frame">
+          <strong style="font-family:var(--font-display); font-size:1.15rem;">Scan with any Phone Camera!</strong>
+          <canvas id="qr-canvas"></canvas>
+          <p style="margin:0; font-size:0.9rem; color:var(--ink-muted); font-weight:600;">
+            Works on <strong>Android</strong> (tap Install) and <strong>iPhone/iPad</strong> (open in Safari, tap Share &rarr; Add to Home Screen).
+          </p>
+        </div>
+
+        <div id="qr-url-display" class="qr-url-box"></div>
+
+        <div style="display:flex; gap:10px; flex-wrap:wrap;">
+          <button id="btn-copy-link" class="btn btn-soft" style="flex:1;" type="button">Copy Link</button>
+          <button id="btn-download-qr" class="btn btn-teal" style="flex:1;" type="button">Download QR PNG</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================================================================
+       MODAL 3: INSTALL APP GUIDE (Android + iOS)
+       ====================================================================== -->
+  <div id="install-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="install-modal-title">
+    <div class="modal-card" style="max-width: 460px;">
+      <div class="modal-header">
+        <h3 id="install-modal-title">Install PopFrame</h3>
+        <button id="btn-close-install" class="modal-close" type="button" aria-label="Close install guide">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div id="install-native-wrap" class="hidden" style="text-align:center;">
+          <p style="margin:0 0 14px; font-weight:700; color:var(--ink-muted);">
+            Add PopFrame right to your Home Screen for full-screen stop motion &amp; offline play!
+          </p>
+          <button id="btn-trigger-install" class="btn btn-primary btn-lg" style="width:100%;" type="button">Install PopFrame Now</button>
+        </div>
+
+        <div id="install-ios-guide" class="install-steps hidden">
+          <p style="margin:0; font-weight:700; color:var(--ink-muted);">
+            On iPhone or iPad (using <strong>Safari</strong>):
+          </p>
+          <div class="install-step">
+            <div class="step-badge">1</div>
+            <div class="step-text">
+              <strong>Tap the Share button</strong>
+              <span>Look for the square with an up-arrow at the bottom (or top) of Safari.</span>
+            </div>
+          </div>
+          <div class="install-step">
+            <div class="step-badge">2</div>
+            <div class="step-text">
+              <strong>Tap "Add to Home Screen"</strong>
+              <span>Scroll down the share sheet, tap it, then tap <strong>Add</strong>!</span>
+            </div>
+          </div>
+        </div>
+
+        <div id="install-android-guide" class="install-steps hidden">
+          <p style="margin:0; font-weight:700; color:var(--ink-muted);">
+            On Android (using <strong>Chrome</strong>):
+          </p>
+          <div class="install-step">
+            <div class="step-badge">1</div>
+            <div class="step-text">
+              <strong>Tap the 3-dot menu (&vellip;)</strong>
+              <span>In the top-right corner of Chrome.</span>
+            </div>
+          </div>
+          <div class="install-step">
+            <div class="step-badge">2</div>
+            <div class="step-text">
+              <strong>Tap "Install app" or "Add to Home screen"</strong>
+              <span>PopFrame will appear right alongside your other apps!</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================================================================
+       MODAL 4: CONFIRM DELETE
+       ====================================================================== -->
+  <div id="confirm-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+    <div class="modal-card" style="max-width: 390px;">
+      <div class="modal-header">
+        <h3 id="confirm-title">Delete Movie?</h3>
+        <button id="btn-close-confirm" class="modal-close" type="button" aria-label="Cancel">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p id="confirm-message" style="margin:0; font-weight:700; color:var(--ink-muted);">
+          Are you sure you want to delete this movie? This cannot be undone.
+        </p>
+        <div style="display:flex; gap:10px; justify-content:flex-end;">
+          <button id="btn-confirm-cancel" class="btn btn-soft" type="button">Keep It</button>
+          <button id="btn-confirm-ok" class="btn btn-primary" type="button">Delete</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

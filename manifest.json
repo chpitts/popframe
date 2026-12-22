@@ -1,0 +1,26 @@
+{
+  "name": "PopFrame — Kids Stop Motion Studio",
+  "short_name": "PopFrame",
+  "description": "Fun voice-controlled stop-motion movie maker for kids on Android and iOS.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#FFFBF2",
+  "theme_color": "#FFCB47",
+  "categories": ["kids", "entertainment", "photo", "education"],
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
