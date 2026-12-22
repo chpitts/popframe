@@ -1,0 +1,213 @@
+{
+  "entities": {
+    "UsernameReservation": {
+      "title": "Username Reservation",
+      "description": "Reserves a globally unique case-insensitive creator username for a device.",
+      "type": "object",
+      "properties": {
+        "displayName": {
+          "type": "string",
+          "description": "User-facing creator name (2-24 chars)",
+          "maxLength": 24
+        },
+        "normalizedName": {
+          "type": "string",
+          "description": "Lowercase alphanumeric normalized key used as document ID",
+          "maxLength": 24,
+          "pattern": "^[a-z0-9_]+$"
+        },
+        "deviceId": {
+          "type": "string",
+          "description": "Owning device UUID",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Timestamp when username was claimed"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Timestamp when username was last updated"
+        }
+      },
+      "required": ["displayName", "normalizedName", "deviceId", "createdAt", "updatedAt"]
+    },
+    "DeviceProfile": {
+      "title": "Device Profile",
+      "description": "Maps a device ID to its currently claimed unique creator username.",
+      "type": "object",
+      "properties": {
+        "deviceId": {
+          "type": "string",
+          "description": "Device UUID",
+          "maxLength": 64
+        },
+        "username": {
+          "type": "string",
+          "description": "Current creator display name",
+          "maxLength": 24
+        },
+        "normalizedName": {
+          "type": "string",
+          "description": "Normalized key matching usernames/{normalizedName}",
+          "maxLength": 24
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Last update timestamp"
+        }
+      },
+      "required": ["deviceId", "username", "normalizedName", "updatedAt"]
+    },
+    "GalleryVideo": {
+      "title": "Gallery Video",
+      "description": "Published stop-motion movie visible to all PopFrame users with aggregate 1-5 star ratings.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique published video ID",
+          "maxLength": 64
+        },
+        "title": {
+          "type": "string",
+          "description": "Movie title",
+          "maxLength": 50
+        },
+        "authorName": {
+          "type": "string",
+          "description": "Unique creator username at publish time",
+          "maxLength": 24
+        },
+        "authorDeviceId": {
+          "type": "string",
+          "description": "Device ID of publisher (stripped from public API responses)",
+          "maxLength": 64
+        },
+        "fps": {
+          "type": "number",
+          "description": "Frames per second (1-30)"
+        },
+        "frameCount": {
+          "type": "number",
+          "description": "Number of captured frames (1-300)"
+        },
+        "durationSec": {
+          "type": "number",
+          "description": "Playback duration in seconds"
+        },
+        "mimeType": {
+          "type": "string",
+          "description": "Media MIME type (image/gif or video/mp4)",
+          "maxLength": 32
+        },
+        "thumbnailDataUrl": {
+          "type": "string",
+          "description": "Small JPEG thumbnail data URL",
+          "maxLength": 140000
+        },
+        "chunkCount": {
+          "type": "number",
+          "description": "Number of media base64 chunks stored in subcollection"
+        },
+        "byteSize": {
+          "type": "number",
+          "description": "Decoded media byte size"
+        },
+        "ratingSum": {
+          "type": "number",
+          "description": "Sum of all 1-5 star ratings"
+        },
+        "ratingCount": {
+          "type": "number",
+          "description": "Total number of devices that rated this movie"
+        },
+        "averageRating": {
+          "type": "number",
+          "description": "Average star score rounded to 2 decimal places (0 when unrated, else 1-5)"
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Publish timestamp"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "authorName",
+        "authorDeviceId",
+        "fps",
+        "frameCount",
+        "durationSec",
+        "mimeType",
+        "thumbnailDataUrl",
+        "chunkCount",
+        "byteSize",
+        "ratingSum",
+        "ratingCount",
+        "averageRating",
+        "createdAt"
+      ]
+    },
+    "GalleryVideoChunk": {
+      "title": "Gallery Video Chunk",
+      "description": "Ordered base64 chunk of a published stop-motion movie binary.",
+      "type": "object",
+      "properties": {
+        "index": {
+          "type": "number",
+          "description": "Zero-based chunk order index"
+        },
+        "data": {
+          "type": "string",
+          "description": "Base64 payload slice (<= 400KB)",
+          "maxLength": 420000
+        }
+      },
+      "required": ["index", "data"]
+    },
+    "VideoRating": {
+      "title": "Video Rating",
+      "description": "Per-device 1-5 star rating for a published gallery video.",
+      "type": "object",
+      "properties": {
+        "deviceId": {
+          "type": "string",
+          "description": "Device ID that submitted this rating",
+          "maxLength": 64
+        },
+        "stars": {
+          "type": "number",
+          "description": "Integer star rating from 1 to 5 (no zeroes)"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Timestamp when rating was created or updated"
+        }
+      },
+      "required": ["deviceId", "stars", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/usernames/{normalizedName}": {
+      "schema": "UsernameReservation",
+      "description": "Server-managed unique username reservations"
+    },
+    "/devices/{deviceId}": {
+      "schema": "DeviceProfile",
+      "description": "Server-managed device to unique username mapping"
+    },
+    "/gallery_videos/{videoId}": {
+      "schema": "GalleryVideo",
+      "description": "Server-managed public gallery stop-motion movies and aggregate rating scores"
+    },
+    "/gallery_videos/{videoId}/chunks/{chunkIndex}": {
+      "schema": "GalleryVideoChunk",
+      "description": "Server-managed binary chunks for published movies"
+    },
+    "/gallery_videos/{videoId}/ratings/{deviceId}": {
+      "schema": "VideoRating",
+      "description": "Server-managed 1-per-device 1-5 star ratings"
+    }
+  }
+}

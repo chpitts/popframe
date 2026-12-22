@@ -1,5 +1,6 @@
 /**
  * PopFrame — Main Application Controller
+ * Local Stop Motion Studio + Public Gallery, Unique Creator Names (no login), & 1-5 Star Ratings.
  */
 
 import {
@@ -12,12 +13,15 @@ import {
   deleteLastFrame,
   deleteFrame,
   duplicateFrame,
+  blobToThumbnailDataUrl,
 } from './storage.js';
 import {
   unlockAudio,
   playShutter,
   playUndo,
   playTick,
+  playStarChime,
+  playCelebration,
   setSoundEnabled,
   isSoundEnabled,
 } from './audio.js';
@@ -25,6 +29,16 @@ import { VoiceController } from './voice.js';
 import { CameraController } from './camera.js';
 import { exportVideo, exportGif, shareOrDownload, canExportVideo } from './export.js';
 import { renderQRToCanvas } from './qr.js';
+import {
+  getCachedUsername,
+  fetchMyProfile,
+  claimUsername,
+  suggestFunUsername,
+  fetchGallery,
+  publishToGallery,
+  rateGalleryVideo,
+  deleteGalleryVideo,
+} from './gallery.js';
 
 /* ==========================================================================
    App State
@@ -32,6 +46,11 @@ import { renderQRToCanvas } from './qr.js';
 
 const state = {
   view: 'projects', // 'projects' | 'capture'
+  activeTab: 'my-movies', // 'my-movies' | 'public-gallery'
+  username: getCachedUsername(),
+  pendingPublishAfterUsername: false,
+
+  // Local project capture state
   currentProject: null,
   frames: [],
   frameUrls: new Map(), // frameId -> objectURL
@@ -44,7 +63,7 @@ const state = {
   isCapturing: false,
   deferredInstallPrompt: null,
 
-  // Player modal state
+  // Local Player modal state
   playerOpen: false,
   playerSourceView: 'capture',
   playerProject: null,
@@ -54,6 +73,13 @@ const state = {
   playerIndex: 0,
   playerTimerId: null,
   playerExporting: false,
+
+  // Public Gallery state
+  gallerySort: 'newest', // 'newest' | 'top'
+  galleryVideos: [],
+  galleryLoaded: false,
+  galleryLoading: false,
+  activeGalleryVideoId: null,
 };
 
 /* ==========================================================================
@@ -69,8 +95,23 @@ const els = {
   emptyProjects: $('empty-projects'),
   projectCountLabel: $('project-count-label'),
   btnNewProject: $('btn-new-project'),
+  btnOpenUsername: $('btn-open-username'),
+  headerUsernameLabel: $('header-username-label'),
   btnOpenQr: $('btn-open-qr'),
   btnOpenInstall: $('btn-open-install'),
+
+  // Studio tabs & Public Gallery
+  tabMyMovies: $('tab-my-movies'),
+  tabPublicGallery: $('tab-public-gallery'),
+  myMoviesPanel: $('my-movies-panel'),
+  publicGalleryPanel: $('public-gallery-panel'),
+  sortNewestBtn: $('sort-newest-btn'),
+  sortTopBtn: $('sort-top-btn'),
+  btnRefreshGallery: $('btn-refresh-gallery'),
+  galleryError: $('gallery-error'),
+  galleryLoading: $('gallery-loading'),
+  galleryGrid: $('gallery-grid'),
+  emptyGallery: $('empty-gallery'),
 
   // Capture view
   btnBackProjects: $('btn-back-projects'),
@@ -106,7 +147,7 @@ const els = {
   btnWatchMovie: $('btn-watch-movie'),
   filmstrip: $('filmstrip'),
 
-  // Player modal
+  // Player modal (local movie)
   playerModal: $('player-modal'),
   playerModalTitle: $('player-modal-title'),
   btnClosePlayer: $('btn-close-player'),
@@ -117,11 +158,36 @@ const els = {
   playerFpsSelect: $('player-fps-select'),
   btnDupFrame: $('btn-dup-frame'),
   btnDelFrame: $('btn-del-frame'),
+  btnPublishGallery: $('btn-publish-gallery'),
+  publishSuccessBanner: $('publish-success-banner'),
+  btnViewInGallery: $('btn-view-in-gallery'),
   btnExportVideo: $('btn-export-video'),
   btnExportGif: $('btn-export-gif'),
   exportStatusWrap: $('export-status-wrap'),
   exportStatusText: $('export-status-text'),
   exportProgressFill: $('export-progress-fill'),
+
+  // Gallery Player modal
+  galleryPlayerModal: $('gallery-player-modal'),
+  btnCloseGp: $('btn-close-gp'),
+  gpTitle: $('gp-title'),
+  gpAuthor: $('gp-author'),
+  gpMediaImg: $('gp-media-img'),
+  gpMediaVideo: $('gp-media-video'),
+  gpMeta: $('gp-meta'),
+  gpAvgBadge: $('gp-avg-badge'),
+  gpCountText: $('gp-count-text'),
+  gpStarRow: $('gp-star-row'),
+  gpRatingHint: $('gp-rating-hint'),
+
+  // Username modal
+  usernameModal: $('username-modal'),
+  btnCloseUsername: $('btn-close-username'),
+  usernameInput: $('username-input'),
+  btnSurpriseName: $('btn-surprise-name'),
+  usernameError: $('username-error'),
+  btnCancelUsername: $('btn-cancel-username'),
+  btnSaveUsername: $('btn-save-username'),
 
   // QR modal
   qrModal: $('qr-modal'),
@@ -188,13 +254,11 @@ const voice = new VoiceController({
       els.voicePillText.textContent = message;
     }
   },
-  onTranscript: () => {
-    // Keep pill calm and readable; command banner announces recognized triggers
-  },
+  onTranscript: () => {},
 });
 
 /* ==========================================================================
-   Projects Page Rendering
+   Shared Helpers
    ========================================================================== */
 
 function formatDate(ts) {
@@ -216,6 +280,60 @@ function escapeHtml(str) {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
 }
+
+function updateUsernamePill() {
+  els.headerUsernameLabel.textContent = state.username ? `@${state.username}` : 'Pick Name';
+}
+
+function buildStarButtonsHtml(videoId, myRating = 0) {
+  const buttons = [];
+  for (let s = 1; s <= 5; s++) {
+    const filled = myRating && s <= myRating;
+    buttons.push(
+      `<button class="star-btn ${filled ? 'filled' : ''}" type="button" data-action="rate" data-video-id="${escapeHtml(
+        videoId
+      )}" data-stars="${s}" aria-label="Rate ${s} out of 5 stars" aria-pressed="${
+        myRating === s ? 'true' : 'false'
+      }">&#9733;</button>`
+    );
+  }
+  return buttons.join('');
+}
+
+function formatAverageBadge(avg, count) {
+  if (!count) return '&#9733; New';
+  return `&#9733; ${Number(avg).toFixed(1)} / 5`;
+}
+
+function formatRatingCount(count) {
+  if (!count) return 'No ratings yet';
+  return `${count} ${count === 1 ? 'rating' : 'ratings'}`;
+}
+
+/* ==========================================================================
+   Studio Tabs: My Movies <-> Public Gallery
+   ========================================================================== */
+
+async function switchStudioTab(tab) {
+  state.activeTab = tab;
+  const isMyMovies = tab === 'my-movies';
+
+  els.tabMyMovies.classList.toggle('active', isMyMovies);
+  els.tabMyMovies.setAttribute('aria-selected', String(isMyMovies));
+  els.tabPublicGallery.classList.toggle('active', !isMyMovies);
+  els.tabPublicGallery.setAttribute('aria-selected', String(!isMyMovies));
+
+  els.myMoviesPanel.classList.toggle('hidden', !isMyMovies);
+  els.publicGalleryPanel.classList.toggle('hidden', isMyMovies);
+
+  if (!isMyMovies) {
+    await loadPublicGallery();
+  }
+}
+
+/* ==========================================================================
+   Projects Page Rendering (My Movies)
+   ========================================================================== */
 
 async function renderProjectsList() {
   const projects = await listProjects();
@@ -270,6 +388,225 @@ async function renderProjectsList() {
 }
 
 /* ==========================================================================
+   Public Gallery Rendering & 1-5 Star Rating
+   ========================================================================== */
+
+async function loadPublicGallery() {
+  state.galleryLoading = true;
+  els.galleryError.classList.add('hidden');
+  if (!state.galleryVideos.length) {
+    els.galleryLoading.classList.remove('hidden');
+    els.emptyGallery.classList.add('hidden');
+  }
+
+  try {
+    state.galleryVideos = await fetchGallery(state.gallerySort);
+    state.galleryLoaded = true;
+    renderPublicGallery();
+  } catch (err) {
+    els.galleryError.textContent =
+      (err && err.message) || 'Could not load the Public Gallery right now.';
+    els.galleryError.classList.remove('hidden');
+  } finally {
+    state.galleryLoading = false;
+    els.galleryLoading.classList.add('hidden');
+  }
+}
+
+function renderPublicGallery() {
+  const videos = state.galleryVideos;
+  if (!videos.length) {
+    els.galleryGrid.innerHTML = '';
+    els.emptyGallery.classList.remove('hidden');
+    return;
+  }
+
+  els.emptyGallery.classList.add('hidden');
+  els.galleryGrid.innerHTML = videos
+    .map((v) => {
+      const hint = v.myRating
+        ? `You rated ${v.myRating} ${v.myRating === 1 ? 'star' : 'stars'} — tap to change`
+        : 'Tap 1–5 stars to rate!';
+
+      return `
+        <article class="project-card" data-gallery-id="${escapeHtml(v.id)}">
+          <div class="project-thumb-wrap" data-action="play-gallery" data-video-id="${escapeHtml(v.id)}" title="Watch ${escapeHtml(v.title)}">
+            <img src="${v.thumbnailDataUrl}" alt="${escapeHtml(v.title)}" loading="lazy" />
+            <div class="film-sprockets"></div>
+            <div class="gallery-play-overlay">
+              <div class="gallery-play-circle">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.14v14l11-7-11-7z"></path></svg>
+              </div>
+            </div>
+            <span class="thumb-badge">${v.frameCount} shots &middot; ${v.durationSec}s</span>
+          </div>
+          <div class="project-body">
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+              <h4 class="project-name">${escapeHtml(v.title)}</h4>
+              ${
+                v.isMine
+                  ? `<button class="btn btn-danger-soft btn-sm" style="padding:4px 9px; min-height:30px; font-size:0.76rem;" type="button" data-action="unpublish" data-video-id="${escapeHtml(
+                      v.id
+                    )}" title="Remove from Public Gallery">Remove</button>`
+                  : ''
+              }
+            </div>
+            <div class="project-meta">
+              <span class="author-tag">@${escapeHtml(v.authorName)}</span>
+              <span>${v.fps} FPS</span>
+              <span>&bull;</span>
+              <span>${formatDate(v.createdAt)}</span>
+            </div>
+
+            <div class="rating-box">
+              <div class="rating-summary">
+                <span class="avg-score-badge">${formatAverageBadge(v.averageRating, v.ratingCount)}</span>
+                <span class="rating-count-text">${formatRatingCount(v.ratingCount)}</span>
+              </div>
+              <div class="star-row" role="group" aria-label="Rate ${escapeHtml(v.title)} 1 to 5 stars">
+                ${buildStarButtonsHtml(v.id, v.myRating)}
+              </div>
+              <div class="rating-hint">${hint}</div>
+            </div>
+          </div>
+        </article>
+      `;
+    })
+    .join('');
+
+  // Keep open Gallery Player modal synced if open
+  if (state.activeGalleryVideoId) {
+    const active = state.galleryVideos.find((v) => v.id === state.activeGalleryVideoId);
+    if (active) updateGalleryPlayerRatingUI(active);
+  }
+}
+
+async function handleRateVideo(videoId, stars) {
+  unlockAudio();
+  playStarChime(stars);
+
+  const video = state.galleryVideos.find((v) => v.id === videoId);
+  if (!video) return;
+
+  // Optimistic star highlight so tapping feels instant for kids
+  const prevMyRating = video.myRating;
+  video.myRating = stars;
+  renderPublicGallery();
+
+  try {
+    const res = await rateGalleryVideo(videoId, stars);
+    video.myRating = res.myRating;
+    video.ratingCount = res.ratingCount;
+    video.averageRating = res.averageRating;
+    if (state.gallerySort === 'top') {
+      state.galleryVideos.sort((a, b) => {
+        if (b.averageRating !== a.averageRating) return b.averageRating - a.averageRating;
+        return b.ratingCount - a.ratingCount;
+      });
+    }
+    renderPublicGallery();
+  } catch (err) {
+    video.myRating = prevMyRating;
+    renderPublicGallery();
+    els.galleryError.textContent = (err && err.message) || 'Could not save rating.';
+    els.galleryError.classList.remove('hidden');
+  }
+}
+
+function openGalleryPlayerModal(videoId) {
+  const video = state.galleryVideos.find((v) => v.id === videoId);
+  if (!video) return;
+  unlockAudio();
+
+  state.activeGalleryVideoId = video.id;
+  els.gpTitle.textContent = video.title;
+  els.gpAuthor.textContent = `@${video.authorName}`;
+  els.gpMeta.textContent = `${video.frameCount} shots • ${video.fps} FPS • ${video.durationSec}s • ${formatDate(
+    video.createdAt
+  )}`;
+
+  if (video.mimeType === 'video/mp4') {
+    els.gpMediaImg.classList.add('hidden');
+    els.gpMediaImg.removeAttribute('src');
+    els.gpMediaVideo.src = video.mediaUrl;
+    els.gpMediaVideo.classList.remove('hidden');
+    els.gpMediaVideo.play().catch(() => {});
+  } else {
+    els.gpMediaVideo.pause();
+    els.gpMediaVideo.classList.add('hidden');
+    els.gpMediaVideo.removeAttribute('src');
+    els.gpMediaImg.src = video.mediaUrl;
+    els.gpMediaImg.classList.remove('hidden');
+  }
+
+  updateGalleryPlayerRatingUI(video);
+  els.galleryPlayerModal.classList.remove('hidden');
+}
+
+function updateGalleryPlayerRatingUI(video) {
+  els.gpAvgBadge.innerHTML = formatAverageBadge(video.averageRating, video.ratingCount);
+  els.gpCountText.textContent = formatRatingCount(video.ratingCount);
+  els.gpStarRow.innerHTML = buildStarButtonsHtml(video.id, video.myRating);
+  els.gpRatingHint.textContent = video.myRating
+    ? `You rated ${video.myRating} ${video.myRating === 1 ? 'star' : 'stars'} — tap any star (1–5) to change!`
+    : 'Tap a star (1–5) to rate this movie!';
+}
+
+function closeGalleryPlayerModal() {
+  state.activeGalleryVideoId = null;
+  els.gpMediaVideo.pause();
+  els.gpMediaVideo.removeAttribute('src');
+  els.gpMediaImg.removeAttribute('src');
+  els.galleryPlayerModal.classList.add('hidden');
+}
+
+/* ==========================================================================
+   Unique Creator Username Modal (No Login)
+   ========================================================================== */
+
+function openUsernameModal({ continuePublish = false } = {}) {
+  state.pendingPublishAfterUsername = continuePublish;
+  els.usernameError.classList.add('hidden');
+  els.usernameInput.value = state.username || suggestFunUsername();
+  els.btnSaveUsername.disabled = false;
+  els.btnSaveUsername.textContent = continuePublish ? 'Save Name & Publish' : 'Save Name';
+  els.usernameModal.classList.remove('hidden');
+  setTimeout(() => els.usernameInput.focus(), 60);
+}
+
+function closeUsernameModal() {
+  state.pendingPublishAfterUsername = false;
+  els.usernameModal.classList.add('hidden');
+}
+
+async function handleSaveUsername() {
+  const raw = els.usernameInput.value.trim();
+  els.usernameError.classList.add('hidden');
+  els.btnSaveUsername.disabled = true;
+  els.btnSaveUsername.textContent = 'Checking...';
+
+  try {
+    const claimed = await claimUsername(raw);
+    state.username = claimed;
+    updateUsernamePill();
+    const shouldPublish = state.pendingPublishAfterUsername;
+    closeUsernameModal();
+    if (shouldPublish && state.playerOpen) {
+      await handlePublishCurrentMovie();
+    }
+  } catch (err) {
+    els.usernameError.textContent =
+      (err && err.message) || 'Could not claim that name. Try another!';
+    els.usernameError.classList.remove('hidden');
+  } finally {
+    els.btnSaveUsername.disabled = false;
+    els.btnSaveUsername.textContent = state.pendingPublishAfterUsername
+      ? 'Save Name & Publish'
+      : 'Save Name';
+  }
+}
+
+/* ==========================================================================
    Navigation: Projects <-> Capture Studio
    ========================================================================== */
 
@@ -307,7 +644,7 @@ async function openCaptureSession(project) {
   await startStudioCamera();
 }
 
-async function returnToProjects() {
+async function returnToProjects(targetTab = 'my-movies') {
   stopIntervalTimer();
   voice.stop();
   camera.stop();
@@ -320,6 +657,7 @@ async function returnToProjects() {
   els.captureView.classList.add('hidden');
   els.projectsView.classList.remove('hidden');
   await renderProjectsList();
+  await switchStudioTab(targetTab);
 }
 
 /* ==========================================================================
@@ -449,15 +787,13 @@ async function handleCaptureFrame(bannerText = null) {
 
   state.isCapturing = true;
   try {
-    // Play crisp shutter sound & visual flash immediately for snappy kid feel
     playShutter();
     els.shutterFlash.classList.remove('flash-active');
-    void els.shutterFlash.offsetWidth; // restart CSS animation
+    void els.shutterFlash.offsetWidth;
     els.shutterFlash.classList.add('flash-active');
 
     const { blob, width, height } = await camera.captureFrame();
     if (camera.demoMode) {
-      // Advance demo preview canvas to show next toy position
       const ctx = els.demoCanvas.getContext('2d');
       camera._drawDemoScene(ctx, els.demoCanvas.width, els.demoCanvas.height, camera.demoFrameNum);
     }
@@ -516,7 +852,6 @@ function renderFilmstripAndCounters(animateCounter = false) {
   els.btnWatchMovie.disabled = count === 0;
   els.btnWatchMovie.classList.toggle('watch-ready', count > 0);
 
-  // Update onion skin overlay with latest frame
   if (state.onionSkinOn && count > 0) {
     const latest = state.frames[count - 1];
     els.onionSkinImg.src = getFrameUrl(latest);
@@ -525,7 +860,6 @@ function renderFilmstripAndCounters(animateCounter = false) {
     els.onionSkinImg.classList.add('hidden');
   }
 
-  // Render filmstrip
   if (!count) {
     els.filmstrip.innerHTML =
       '<div class="filmstrip-empty">Say "Now", "Picture", or "Capture" — or tap the red button!</div>';
@@ -549,7 +883,7 @@ function renderFilmstripAndCounters(animateCounter = false) {
 }
 
 /* ==========================================================================
-   Player & Video/GIF Export Modal
+   Local Movie Player, Publish to Gallery & Export Modal
    ========================================================================== */
 
 async function openPlayerModal(project, startIndex = 0, sourceView = 'capture') {
@@ -575,6 +909,8 @@ async function openPlayerModal(project, startIndex = 0, sourceView = 'capture') 
   els.playerModalTitle.textContent = project.name;
   els.playerFpsSelect.value = String(project.fps || 8);
   els.exportStatusWrap.classList.add('hidden');
+  els.publishSuccessBanner.classList.add('hidden');
+  els.btnPublishGallery.disabled = false;
   els.btnExportVideo.disabled = !canExportVideo();
   els.btnExportGif.disabled = false;
   els.playerModal.classList.remove('hidden');
@@ -654,6 +990,80 @@ function closePlayerModal() {
   }
 }
 
+async function handlePublishCurrentMovie() {
+  if (state.playerExporting || !state.playerFrames.length || !state.playerProject) return;
+
+  // Require a unique creator name before publishing (no login needed!)
+  if (!state.username) {
+    openUsernameModal({ continuePublish: true });
+    return;
+  }
+
+  state.playerExporting = true;
+  state.playerPlaying = false;
+  clearInterval(state.playerTimerId);
+  updatePlayerControls();
+
+  els.btnPublishGallery.disabled = true;
+  els.btnExportVideo.disabled = true;
+  els.btnExportGif.disabled = true;
+  els.publishSuccessBanner.classList.add('hidden');
+  els.exportStatusWrap.classList.remove('hidden');
+
+  const fps = Number(els.playerFpsSelect.value) || 8;
+  const onProgress = (pct, text) => {
+    els.exportStatusText.textContent = text;
+    els.exportProgressFill.style.width = `${Math.round(pct * 100)}%`;
+  };
+
+  try {
+    // Encode compact cross-platform animated GIF (plays identically on Android & iOS!)
+    const targetW = state.playerFrames.length > 45 ? 300 : 380;
+    const gifRes = await exportGif(
+      state.playerFrames,
+      fps,
+      (p, msg) => onProgress(p * 0.72, msg),
+      targetW
+    );
+
+    onProgress(0.8, 'Creating cover thumbnail...');
+    const thumb =
+      (await blobToThumbnailDataUrl(state.playerFrames[0].blob, 360)) ||
+      state.playerProject.thumbnail;
+
+    onProgress(0.88, 'Publishing to Public Gallery...');
+    const created = await publishToGallery({
+      title: state.playerProject.name,
+      fps,
+      frameCount: state.playerFrames.length,
+      mimeType: gifRes.mimeType,
+      thumbnailDataUrl: thumb,
+      mediaBlob: gifRes.blob,
+    });
+
+    onProgress(1, 'Published!');
+    playCelebration();
+    state.galleryVideos.unshift(created);
+    els.publishSuccessBanner.classList.remove('hidden');
+  } catch (err) {
+    console.error('Publish failed:', err);
+    if (err && err.code === 'USERNAME_REQUIRED') {
+      state.username = null;
+      updateUsernamePill();
+      els.exportStatusWrap.classList.add('hidden');
+      openUsernameModal({ continuePublish: true });
+    } else {
+      els.exportStatusText.textContent =
+        (err && err.message) || 'Could not publish right now. Please try again!';
+    }
+  } finally {
+    state.playerExporting = false;
+    els.btnPublishGallery.disabled = false;
+    els.btnExportVideo.disabled = !canExportVideo();
+    els.btnExportGif.disabled = false;
+  }
+}
+
 async function runExport(format) {
   if (state.playerExporting || !state.playerFrames.length) return;
   state.playerExporting = true;
@@ -661,6 +1071,7 @@ async function runExport(format) {
   clearInterval(state.playerTimerId);
   updatePlayerControls();
 
+  els.btnPublishGallery.disabled = true;
   els.btnExportVideo.disabled = true;
   els.btnExportGif.disabled = true;
   els.exportStatusWrap.classList.remove('hidden');
@@ -694,6 +1105,7 @@ async function runExport(format) {
       (err && err.message) || 'Export hit a snag. Try Save Animated GIF!';
   } finally {
     state.playerExporting = false;
+    els.btnPublishGallery.disabled = false;
     els.btnExportVideo.disabled = !canExportVideo();
     els.btnExportGif.disabled = false;
   }
@@ -725,7 +1137,6 @@ function downloadBrandedQrPng() {
   card.height = 800;
   const ctx = card.getContext('2d');
 
-  // Sunny poster background
   ctx.fillStyle = '#FFFBF2';
   ctx.fillRect(0, 0, card.width, card.height);
 
@@ -739,7 +1150,6 @@ function downloadBrandedQrPng() {
   ctx.font = 'bold 22px sans-serif';
   ctx.fillText('Scan with any Phone Camera to Install!', 320, 108);
 
-  // Render crisp high-res QR code in center
   const qrTmp = document.createElement('canvas');
   renderQRToCanvas(qrTmp, url, 460);
   const qrX = Math.round((card.width - qrTmp.width) / 2);
@@ -748,7 +1158,7 @@ function downloadBrandedQrPng() {
   ctx.drawImage(qrTmp, qrX, 170);
 
   ctx.fillStyle = '#5A6A80';
-  ctx.font = 'bold 20px sans-serif';
+  ctx.font = 'bold 19px sans-serif';
   ctx.fillText('Android: Tap Install  •  iPhone: Safari Share → Add to Home Screen', 320, 695);
   ctx.font = '18px monospace';
   ctx.fillText(url.length > 52 ? `${url.slice(0, 50)}…` : url, 320, 745);
@@ -771,7 +1181,6 @@ function openInstallModal() {
     isIOS || Boolean(state.deferredInstallPrompt)
   );
 
-  // If on desktop without native prompt, show both iOS & Android hints clearly
   if (!isIOS && !state.deferredInstallPrompt) {
     els.installAndroidGuide.classList.remove('hidden');
     els.installIosGuide.classList.remove('hidden');
@@ -808,6 +1217,93 @@ function closeConfirm(answer) {
    ========================================================================== */
 
 function wireEvents() {
+  // Studio tabs
+  els.tabMyMovies.addEventListener('click', () => switchStudioTab('my-movies'));
+  els.tabPublicGallery.addEventListener('click', () => switchStudioTab('public-gallery'));
+
+  // Gallery sort & refresh
+  els.sortNewestBtn.addEventListener('click', () => {
+    state.gallerySort = 'newest';
+    els.sortNewestBtn.classList.add('active');
+    els.sortTopBtn.classList.remove('active');
+    loadPublicGallery();
+  });
+  els.sortTopBtn.addEventListener('click', () => {
+    state.gallerySort = 'top';
+    els.sortTopBtn.classList.add('active');
+    els.sortNewestBtn.classList.remove('active');
+    loadPublicGallery();
+  });
+  els.btnRefreshGallery.addEventListener('click', () => loadPublicGallery());
+
+  // Public Gallery grid clicks (play, 1-5 star rate, unpublish)
+  els.galleryGrid.addEventListener('click', async (e) => {
+    const target = e.target.closest('[data-action]');
+    if (!target) return;
+    const action = target.dataset.action;
+    const videoId = target.dataset.videoId;
+    if (!videoId) return;
+
+    if (action === 'play-gallery') {
+      openGalleryPlayerModal(videoId);
+    } else if (action === 'rate') {
+      const stars = Number(target.dataset.stars);
+      if (stars >= 1 && stars <= 5) {
+        await handleRateVideo(videoId, stars);
+      }
+    } else if (action === 'unpublish') {
+      const v = state.galleryVideos.find((x) => x.id === videoId);
+      const ok = await showConfirm(
+        `Remove "${v ? v.title : 'Movie'}"?`,
+        'This removes your published movie from the Public Gallery. Your local copy in My Movies stays safe.'
+      );
+      if (ok) {
+        try {
+          await deleteGalleryVideo(videoId);
+          state.galleryVideos = state.galleryVideos.filter((x) => x.id !== videoId);
+          renderPublicGallery();
+        } catch (err) {
+          els.galleryError.textContent = (err && err.message) || 'Could not remove movie.';
+          els.galleryError.classList.remove('hidden');
+        }
+      }
+    }
+  });
+
+  // Gallery Player modal events
+  els.btnCloseGp.addEventListener('click', () => closeGalleryPlayerModal());
+  els.galleryPlayerModal.addEventListener('click', (e) => {
+    if (e.target === els.galleryPlayerModal) closeGalleryPlayerModal();
+  });
+  els.gpStarRow.addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-action="rate"]');
+    if (!btn) return;
+    const videoId = btn.dataset.videoId;
+    const stars = Number(btn.dataset.stars);
+    if (videoId && stars >= 1 && stars <= 5) {
+      await handleRateVideo(videoId, stars);
+    }
+  });
+
+  // Creator Username modal
+  els.btnOpenUsername.addEventListener('click', () => openUsernameModal({ continuePublish: false }));
+  els.btnCloseUsername.addEventListener('click', () => closeUsernameModal());
+  els.btnCancelUsername.addEventListener('click', () => closeUsernameModal());
+  els.usernameModal.addEventListener('click', (e) => {
+    if (e.target === els.usernameModal) closeUsernameModal();
+  });
+  els.btnSurpriseName.addEventListener('click', () => {
+    els.usernameInput.value = suggestFunUsername();
+    els.usernameError.classList.add('hidden');
+  });
+  els.btnSaveUsername.addEventListener('click', () => handleSaveUsername());
+  els.usernameInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      handleSaveUsername();
+    }
+  });
+
   // Projects page actions
   els.btnNewProject.addEventListener('click', async () => {
     unlockAudio();
@@ -844,7 +1340,7 @@ function wireEvents() {
   });
 
   // Capture page top bar
-  els.btnBackProjects.addEventListener('click', () => returnToProjects());
+  els.btnBackProjects.addEventListener('click', () => returnToProjects('my-movies'));
 
   els.captureTitle.addEventListener('change', async () => {
     if (!state.currentProject) return;
@@ -888,7 +1384,6 @@ function wireEvents() {
     }
   });
 
-  // Voice status pill tap toggles listening (also serves as user gesture on iOS)
   els.voicePill.addEventListener('click', () => {
     unlockAudio();
     if (voice.desiredActive) {
@@ -950,7 +1445,6 @@ function wireEvents() {
     }
   });
 
-  // Filmstrip tap opens player at that frame
   els.filmstrip.addEventListener('click', (e) => {
     const thumb = e.target.closest('[data-frame-index]');
     if (!thumb || !state.currentProject) return;
@@ -1036,6 +1530,16 @@ function wireEvents() {
     updatePlayerControls();
   });
 
+  els.btnPublishGallery.addEventListener('click', () => handlePublishCurrentMovie());
+  els.btnViewInGallery.addEventListener('click', async () => {
+    closePlayerModal();
+    if (state.view === 'capture') {
+      await returnToProjects('public-gallery');
+    } else {
+      await switchStudioTab('public-gallery');
+    }
+  });
+
   els.btnExportVideo.addEventListener('click', () => runExport('video'));
   els.btnExportGif.addEventListener('click', () => runExport('gif'));
 
@@ -1085,7 +1589,6 @@ function wireEvents() {
     state.deferredInstallPrompt = e;
   });
 
-  // Hide Install button if already running as installed standalone app
   if (
     window.matchMedia('(display-mode: standalone)').matches ||
     window.navigator.standalone === true
@@ -1114,10 +1617,23 @@ function wireEvents() {
 
 function registerServiceWorker() {
   if ('serviceWorker' in navigator) {
+    const hadController = Boolean(navigator.serviceWorker.controller);
+    let refreshed = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (hadController && !refreshed) {
+        refreshed = true;
+        window.location.reload();
+      }
+    });
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js').catch((err) => {
-        console.warn('Service worker registration skipped:', err);
-      });
+      navigator.serviceWorker
+        .register('./sw.js')
+        .then((reg) => {
+          reg.update().catch(() => {});
+        })
+        .catch((err) => {
+          console.warn('Service worker registration skipped:', err);
+        });
     });
   }
 }
@@ -1125,7 +1641,11 @@ function registerServiceWorker() {
 async function init() {
   wireEvents();
   registerServiceWorker();
+  updateUsernamePill();
   await renderProjectsList();
+  // Hydrate claimed creator name from server in background
+  state.username = await fetchMyProfile();
+  updateUsernamePill();
 }
 
 init();

@@ -177,3 +177,66 @@ export function playTick(isFinal = false) {
   osc.start(now);
   osc.stop(now + 0.1);
 }
+
+/**
+ * Cheerful bell chime pitched cleanly across 1–5 stars when tapping a rating.
+ */
+export function playStarChime(stars = 5) {
+  if (!soundEnabled) return;
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  if (ctx.state === 'suspended') {
+    ctx.resume().catch(() => {});
+  }
+
+  const pitches = [440, 523.25, 587.33, 659.25, 783.99];
+  const freq = pitches[Math.max(0, Math.min(4, Math.round(stars) - 1))];
+  const now = ctx.currentTime;
+
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = 'triangle';
+  osc.frequency.setValueAtTime(freq, now);
+  osc.frequency.exponentialRampToValueAtTime(freq * 1.02, now + 0.16);
+
+  gain.gain.setValueAtTime(0.001, now);
+  gain.gain.linearRampToValueAtTime(0.24, now + 0.012);
+  gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+  osc.start(now);
+  osc.stop(now + 0.24);
+}
+
+/**
+ * Short joyful 3-note celebration chime when publishing a movie to the gallery.
+ */
+export function playCelebration() {
+  if (!soundEnabled) return;
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  if (ctx.state === 'suspended') {
+    ctx.resume().catch(() => {});
+  }
+
+  const notes = [523.25, 659.25, 783.99];
+  const base = ctx.currentTime;
+  notes.forEach((freq, i) => {
+    const start = base + i * 0.09;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(freq, start);
+
+    gain.gain.setValueAtTime(0.001, start);
+    gain.gain.linearRampToValueAtTime(0.22, start + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.001, start + 0.24);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(start);
+    osc.stop(start + 0.26);
+  });
+}
+

@@ -1,0 +1,14 @@
+{
+  "name": "popframe-studio",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "PopFrame — Kid-friendly voice-controlled stop-motion PWA with Public Gallery & 1-5 star ratings",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "firebase-admin": "^13.2.0"
+  }
+}

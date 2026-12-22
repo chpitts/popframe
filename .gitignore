@@ -1,0 +1,5 @@
+node_modules/
+.env*
+popframe-install-qr.png
+.firebaserc
+firebase-applet-config.json

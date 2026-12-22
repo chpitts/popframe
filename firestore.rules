@@ -1,0 +1,45 @@
+rules_version = '2';
+
+// Assumed Data Model:
+//   Collection usernames/{normalizedName} -> displayName: string (<= 24), normalizedName: string (<= 24), deviceId: string (<= 64), createdAt: timestamp, updatedAt: timestamp
+//   Collection devices/{deviceId} -> deviceId: string (<= 64), username: string (<= 24), normalizedName: string (<= 24), updatedAt: timestamp
+//   Collection gallery_videos/{videoId} -> id: string, title: string (<= 50), authorName: string (<= 24), authorDeviceId: string (<= 64, private to server), fps: number (1..30), frameCount: number (1..300), durationSec: number, mimeType: string, thumbnailDataUrl: string (<= 140000), chunkCount: number, byteSize: number, ratingSum: number, ratingCount: number, averageRating: number, createdAt: timestamp
+//   Subcollection gallery_videos/{videoId}/chunks/{chunkIndex} -> index: number, data: string (<= 420000)
+//   Subcollection gallery_videos/{videoId}/ratings/{deviceId} -> deviceId: string (<= 64), stars: number (int 1..5), updatedAt: timestamp
+//
+// Access Matrix:
+//   All collections below are exclusively server-managed by server.js via firebase-admin/firestore.
+//   Direct browser/client Firestore SDK access is denied across all collections so that:
+//     1) Unique username reservations remain atomic and conflict-free,
+//     2) Private device identifiers (authorDeviceId, devices/*, ratings/*) are never exposed to other clients,
+//     3) 1-5 star ratings (no zeroes, 1 per device) and averageRating aggregates cannot be forged client-side,
+//     4) Movie payload sizes and MIME types are validated server-side.
+//   get/list/create/update/delete: server-only (firebase-admin); client SDK denied (false).
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /usernames/{normalizedName} {
+      allow read, write: if false;
+    }
+
+    match /devices/{deviceId} {
+      allow read, write: if false;
+    }
+
+    match /gallery_videos/{videoId} {
+      allow read, write: if false;
+
+      match /chunks/{chunkIndex} {
+        allow read, write: if false;
+      }
+
+      match /ratings/{deviceId} {
+        allow read, write: if false;
+      }
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

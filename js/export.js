@@ -261,7 +261,7 @@ function lzwEncode(indices, minCodeSize = 8) {
   return bytes;
 }
 
-export async function exportGif(frames, fps = 8, onProgress = () => {}) {
+export async function exportGif(frames, fps = 8, onProgress = () => {}, maxWidth = 480) {
   if (!frames.length) throw new Error('No frames to export');
 
   onProgress(0.05, 'Loading frames...');
@@ -270,10 +270,10 @@ export async function exportGif(frames, fps = 8, onProgress = () => {}) {
     images.push(await loadFrameImage(frames[i].blob));
   }
 
-  // Keep GIF compact & fast on mobile (max 480px wide)
+  // Keep GIF compact & fast on mobile
   const first = images[0];
-  const maxW = 480;
-  const scale = Math.min(1, maxW / (first.naturalWidth || 480));
+  const maxW = maxWidth;
+  const scale = Math.min(1, maxW / (first.naturalWidth || maxW));
   const width = Math.max(16, Math.round(first.naturalWidth * scale));
   const height = Math.max(16, Math.round(first.naturalHeight * scale));
 
